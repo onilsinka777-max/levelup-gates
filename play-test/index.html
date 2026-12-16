@@ -30,22 +30,29 @@
 <div id="boot"><h1>СИСТЕМА</h1><div class="bar"><div class="fill" id="fill"></div></div><small id="msg">Загрузка… в первый раз около минуты, дальше — быстро</small></div>
 <div id="turn"><div class="ph"></div>Поверни телефон горизонтально<small style="opacity:.6;font-weight:500">игра — в горизонтальном виде</small></div>
 <script>
+  // версия сборки в адресах файлов: новая выкладка не смешивается со старыми частями из кэша браузера
+  var V = encodeURIComponent("2026.12.16");
   var canvas = document.getElementById("unity-canvas");
   var fill = document.getElementById("fill"), msg = document.getElementById("msg");
   var dpr = Math.min(window.devicePixelRatio || 1, /iPhone|iPad|Android/i.test(navigator.userAgent) ? 2 : 1.5);
   var config = {
-    dataUrl: "Build/WebGL.data.unityweb?v=12161536",
-    frameworkUrl: "Build/WebGL.framework.js.unityweb?v=12161536",
-    codeUrl: "Build/WebGL.wasm.unityweb?v=12161536",
+    dataUrl: "Build/WebGL.data.unityweb?v=" + V,
+    frameworkUrl: "Build/WebGL.framework.js.unityweb?v=" + V,
+    codeUrl: "Build/WebGL.wasm.unityweb?v=" + V,
     streamingAssetsUrl: "StreamingAssets",
     companyName: "LevelUp",
     productName: "LevelUp: Система",
-    productVersion: "2026.11.16",
+    productVersion: "2026.12.16",
     devicePixelRatio: dpr,
     showBanner: function (t, type) { if (type === "error") { msg.textContent = t; } }
   };
   var game = null;
   // вкладка в фоне — звук стоп (Антон: «сворачиваю сайт, а музыка продолжает играть»)
+  // 16.12 (Антон, айфон: «нет музыки»): Safari глушит веб-звук переключателем «Без звука» — просим режим воспроизведения, как у плеера;
+  // и будим звук на первое касание (iOS запускает его только из жеста)
+  try { if (navigator.audioSession) navigator.audioSession.type = "playback"; } catch (e) {}
+  function wake() { try { var c = window.WEBAudio && WEBAudio.audioContext; if (c && c.state !== "running") c.resume(); } catch (e) {} }
+  ["touchend", "pointerup", "keydown"].forEach(function (ev) { document.addEventListener(ev, wake, { passive: true }); });
   document.addEventListener("visibilitychange", function () {
     try {
       var ctx = window.WEBAudio && WEBAudio.audioContext;
@@ -54,17 +61,11 @@
   });
   // файл данных больше 100 МБ (предел GitHub Pages) лежит частями: Build/parts.json → ["….part0", …]; собираем в один кусок в памяти
   function loadParts() {
-    return fetch("Build/parts.json?v=12161536", { cache: "no-cache" }).then(function (r) { return r.ok ? r.json() : null; }).catch(function () { return null; }).then(function (j) {
+    return fetch("Build/parts.json?v=" + V, { cache: "no-cache" }).then(function (r) { return r.ok ? r.json() : null; }).catch(function () { return null; }).then(function (j) {
       var list = j && (j.parts || j);
       if (!list || !list.length) return null;
       var got = new Array(list.length), sizes = new Array(list.length).fill(0), total = (j && j.total) || 0;
-      // 16.11: вместо общей фразы — сколько скачано («Скачано 60 из 105 МБ»), чтобы было видно, что загрузка идёт и сколько осталось
-      function mb(n) { return Math.round(n / 1048576); }
-      function prog() {
-        var s = 0; for (var i = 0; i < sizes.length; i++) s += sizes[i];
-        fill.style.width = Math.round(Math.min(.9, total ? s / total * .9 : 0) * 100) + "%";
-        if (total && s < total) msg.textContent = "Скачано " + mb(s) + " из " + mb(total) + " МБ · в первый раз дольше, дальше — быстро";
-      }
+      function prog() { var s = 0; for (var i = 0; i < sizes.length; i++) s += sizes[i]; fill.style.width = Math.round(Math.min(.9, total ? s / total * .9 : 0) * 100) + "%"; }
       return Promise.all(list.map(function (name, i) {
         return fetch("Build/" + name).then(function (r) {
           if (!r.ok) throw new Error("часть " + name + ": " + r.status);
@@ -73,32 +74,19 @@
           var chunks = [];
           return (function pump() { return rd.read().then(function (x) { if (x.done) { got[i] = new Blob(chunks); return; } chunks.push(x.value); sizes[i] += x.value.length; prog(); return pump(); }); })();
         });
-      })).then(function () { return URL.createObjectURL(new Blob(got)); });
+      })).then(function () { var u = URL.createObjectURL(new Blob(got)); got = null; return u; });   // 16.12: части больше не держим
     });
   }
   var s = document.createElement("script");
-  s.src = "Build/WebGL.loader.js?v=12161536";
+  s.src = "Build/WebGL.loader.js?v=" + V;
   s.onload = function () {
     loadParts().then(function (u) { if (u) { config.dataUrl = u; msg.textContent = "Распаковка…"; } return go(); }).catch(function (e) { msg.textContent = "Не скачалось: " + e.message; });
   };
   function go() {
     return createUnityInstance(canvas, config, function (p) { fill.style.width = Math.round(90 + p * 10) + "%"; if (p >= .9) msg.textContent = "Пробуждение Системы…"; })
-      .then(function (u) { game = u; watchGl(); var b = document.getElementById("boot"); b.style.transition = "opacity .5s"; b.style.opacity = 0; setTimeout(function () { b.remove(); }, 600); })
+      .then(function (u) { game = u; if (String(config.dataUrl).indexOf("blob:") === 0) { try { URL.revokeObjectURL(config.dataUrl); } catch (e) {} config.dataUrl = null; }   // 16.12: 300 МБ данных — отпускаем, на айфоне память в обрез
+        var b = document.getElementById("boot"); b.style.transition = "opacity .5s"; b.style.opacity = 0; setTimeout(function () { b.remove(); }, 600); })
       .catch(function (e) { msg.textContent = "Не запустилось: " + e; });
-  }
-  // iPhone (канал 13.11: «прогружает только нижний левый угол на весь экран»): буфер рисования WebGL меньше холста —
-  // Safari урезал его. Снижаем плотность пикселей, пока буфер не совпадёт с холстом; после поворота — пересчёт размера.
-  function watchGl() {
-    var gl = null;
-    try { gl = canvas.getContext("webgl2") || canvas.getContext("webgl"); } catch (e) {}
-    setInterval(function () {
-      if (!game || !gl) return;
-      var M = game.Module || {};
-      var short = gl.drawingBufferWidth + 2 < canvas.width || gl.drawingBufferHeight + 2 < canvas.height;
-      if (short) { var cur = M.devicePixelRatio || dpr; if (cur > 1) { M.devicePixelRatio = Math.max(1, cur * .75); config.devicePixelRatio = M.devicePixelRatio; } }
-    }, 1000);
-    function nudge() { setTimeout(function () { window.dispatchEvent(new Event("resize")); }, 350); }
-    window.addEventListener("orientationchange", nudge);
   }
   document.body.appendChild(s);
 </script>
