@@ -31,7 +31,7 @@
 <div id="turn"><div class="ph"></div>Поверни телефон горизонтально<small style="opacity:.6;font-weight:500">игра — в горизонтальном виде</small></div>
 <script>
   // версия сборки в адресах файлов: новая выкладка не смешивается со старыми частями из кэша браузера
-  var V = encodeURIComponent("2026.12.16");
+  var V = encodeURIComponent("2026.12.20");
   var canvas = document.getElementById("unity-canvas");
   var fill = document.getElementById("fill"), msg = document.getElementById("msg");
   var dpr = Math.min(window.devicePixelRatio || 1, /iPhone|iPad|Android/i.test(navigator.userAgent) ? 2 : 1.5);
@@ -42,7 +42,7 @@
     streamingAssetsUrl: "StreamingAssets",
     companyName: "LevelUp",
     productName: "LevelUp: Система",
-    productVersion: "2026.12.16",
+    productVersion: "2026.12.20",
     devicePixelRatio: dpr,
     showBanner: function (t, type) { if (type === "error") { msg.textContent = t; } }
   };
