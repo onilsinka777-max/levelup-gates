@@ -31,7 +31,7 @@
 <div id="turn"><div class="ph"></div>Поверни телефон горизонтально<small style="opacity:.6;font-weight:500">игра — в горизонтальном виде</small></div>
 <script>
   // версия сборки в адресах файлов: новая выкладка не смешивается со старыми частями из кэша браузера
-  var V = encodeURIComponent("2026.12.20");
+  var V = encodeURIComponent("2026.12.21");
   var canvas = document.getElementById("unity-canvas");
   var fill = document.getElementById("fill"), msg = document.getElementById("msg");
   var dpr = Math.min(window.devicePixelRatio || 1, /iPhone|iPad|Android/i.test(navigator.userAgent) ? 2 : 1.5);
@@ -42,7 +42,7 @@
     streamingAssetsUrl: "StreamingAssets",
     companyName: "LevelUp",
     productName: "LevelUp: Система",
-    productVersion: "2026.12.20",
+    productVersion: "2026.12.21",
     devicePixelRatio: dpr,
     showBanner: function (t, type) { if (type === "error") { msg.textContent = t; } }
   };
@@ -51,13 +51,21 @@
   // 16.12 (Антон, айфон: «нет музыки»): Safari глушит веб-звук переключателем «Без звука» — просим режим воспроизведения, как у плеера;
   // и будим звук на первое касание (iOS запускает его только из жеста)
   try { if (navigator.audioSession) navigator.audioSession.type = "playback"; } catch (e) {}
-  function wake() { try { var c = window.WEBAudio && WEBAudio.audioContext; if (c && c.state !== "running") c.resume(); } catch (e) {} }
-  ["touchend", "pointerup", "keydown"].forEach(function (ev) { document.addEventListener(ev, wake, { passive: true }); });
+  // 20.12 (Антон, Safari на Маке: «почему я играю без звука?»): WEBAudio у Unity 6 не лежит в window — будили пустоту.
+  // Запоминаем каждый AudioContext, что создаёт движок, и будим/глушим их сами.
+  var acs = [];
+  ["AudioContext", "webkitAudioContext"].forEach(function (n) {
+    var C = window[n];
+    if (!C || C.__vrata) return;
+    var W = function (o) { var c = o !== undefined ? new C(o) : new C(); acs.push(c); return c; };
+    W.prototype = C.prototype; W.__vrata = true;
+    try { window[n] = W; } catch (e) {}
+  });
+  function ctxs() { var l = acs.slice(); try { var c = window.WEBAudio && WEBAudio.audioContext; if (c && l.indexOf(c) < 0) l.push(c); } catch (e) {} return l; }
+  function wake() { ctxs().forEach(function (c) { try { if (c.state !== "running" && c.state !== "closed" && !document.hidden) c.resume(); } catch (e) {} }); }
+  ["touchend", "pointerup", "pointerdown", "mousedown", "click", "keydown"].forEach(function (ev) { document.addEventListener(ev, wake, { passive: true }); });
   document.addEventListener("visibilitychange", function () {
-    try {
-      var ctx = window.WEBAudio && WEBAudio.audioContext;
-      if (ctx) { if (document.hidden) ctx.suspend(); else ctx.resume(); }
-    } catch (e) {}
+    ctxs().forEach(function (c) { try { if (c.state === "closed") return; if (document.hidden) c.suspend(); else c.resume(); } catch (e) {} });
   });
   // файл данных больше 100 МБ (предел GitHub Pages) лежит частями: Build/parts.json → ["….part0", …]; собираем в один кусок в памяти
   function loadParts() {
