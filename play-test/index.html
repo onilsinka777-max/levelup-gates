@@ -74,15 +74,26 @@
       if (!list || !list.length) return null;
       var got = new Array(list.length), sizes = new Array(list.length).fill(0), total = (j && j.total) || 0;
       function prog() { var s = 0; for (var i = 0; i < sizes.length; i++) s += sizes[i]; fill.style.width = Math.round(Math.min(.9, total ? s / total * .9 : 0) * 100) + "%"; }
-      return Promise.all(list.map(function (name, i) {
+      // 21.12 (Антон: «Не скачалось: Load failed» в Safari): обрыв сети на одной части рушил всё — теперь часть качается заново
+      // до 5 раз (пауза 1, 2, 4… с), и не больше 3 частей разом
+      function one(name, i, tries) {
+        sizes[i] = 0; prog();
         return fetch("Build/" + name).then(function (r) {
           if (!r.ok) throw new Error("часть " + name + ": " + r.status);
           var rd = r.body && r.body.getReader ? r.body.getReader() : null;
           if (!rd) return r.arrayBuffer().then(function (b) { sizes[i] = b.byteLength; prog(); got[i] = b; });
           var chunks = [];
           return (function pump() { return rd.read().then(function (x) { if (x.done) { got[i] = new Blob(chunks); return; } chunks.push(x.value); sizes[i] += x.value.length; prog(); return pump(); }); })();
+        }).catch(function (e) {
+          if (tries >= 5) throw e;
+          msg.textContent = "Связь прервалась, докачиваю…";
+          return new Promise(function (ok) { setTimeout(ok, 1000 * Math.pow(2, tries)); }).then(function () { return one(name, i, tries + 1); });
         });
-      })).then(function () { var u = URL.createObjectURL(new Blob(got)); got = null; return u; });   // 16.12: части больше не держим
+      }
+      var next = 0;
+      function lane() { if (next >= list.length) return Promise.resolve(); var i = next++; return one(list[i], i, 0).then(lane); }
+      var lanes = []; for (var k = 0; k < Math.min(3, list.length); k++) lanes.push(lane());
+      return Promise.all(lanes).then(function () { var u = URL.createObjectURL(new Blob(got)); got = null; return u; });   // 16.12: части больше не держим
     });
   }
   var s = document.createElement("script");
