@@ -19,6 +19,8 @@
   #boot .bar { width: min(320px, 70vw); height: 6px; border-radius: 3px; background: #10203c; overflow: hidden; box-shadow: 0 0 12px #1d6cff55; }
   #boot .fill { height: 100%; width: 0; background: linear-gradient(90deg, #4fc3ff, #9fe6ff); transition: width .2s; }
   #boot small { opacity: .65; letter-spacing: .04em; font-weight: 500; text-align: center; padding: 0 24px; }
+  #boot small.tap { opacity: 1; font-size: 17px; letter-spacing: .08em; color: #fff; cursor: pointer; animation: tap 1.6s ease-in-out infinite; }
+  @keyframes tap { 50% { opacity: .45; } }
   #turn { position: fixed; inset: 0; display: none; flex-direction: column; align-items: center; justify-content: center; gap: 16px; z-index: 10; background: #04050ce8; color: #fff; font: 600 18px/1.4 -apple-system, Roboto, sans-serif; text-align: center; padding: 24px; }
   #turn .ph { width: 56px; height: 92px; border: 3px solid #4fc3ff; border-radius: 12px; animation: rot 1.8s ease-in-out infinite; box-shadow: 0 0 16px #4fc3ff88; }
   @keyframes rot { 0%, 25% { transform: rotate(0); } 60%, 100% { transform: rotate(-90deg); } }
@@ -34,7 +36,7 @@
   // 21.12: версия — из ссылки (?v=12211346), она своя у каждой выкладки; раньше бралась дата сборки, и две выкладки за день
   // делили адреса кода — браузер подсовывал старый код к новым данным (у Антона остался старый знак «ты» на карте)
   var qv = /[?&]v=([^&#]+)/.exec(location.search);
-  var V = qv ? qv[1] : encodeURIComponent("2026.12.23");
+  var V = qv ? qv[1] : encodeURIComponent("2026.12.24");
   var canvas = document.getElementById("unity-canvas");
   var fill = document.getElementById("fill"), msg = document.getElementById("msg");
   var dpr = Math.min(window.devicePixelRatio || 1, /iPhone|iPad|Android/i.test(navigator.userAgent) ? 2 : 1.5);
@@ -45,7 +47,7 @@
     streamingAssetsUrl: "StreamingAssets",
     companyName: "LevelUp",
     productName: "LevelUp: Система",
-    productVersion: "2026.12.23",
+    productVersion: "2026.12.24",
     devicePixelRatio: dpr,
     showBanner: function (t, type) { if (type === "error") { msg.textContent = t; } }
   };
@@ -64,9 +66,31 @@
     W.prototype = C.prototype; W.__vrata = true;
     try { window[n] = W; } catch (e) {}
   });
+  // 23.12 (Антон, Safari на Маке: «музыки в главном меню нет»): длинные дорожки в Safari играет тег Audio, а его play() браузер
+  // разрешает только внутри нажатия. Движок зовёт play() чуть позже нажатия, получает отказ и молча забывает дорожку. Поэтому:
+  // 1) load() на теге, созданном во время нажатия, снимает с него запрет (движок в mousedown готовит себе запас таких тегов);
+  // 2) дорожку, которой всё же отказали, запускаем на следующем нажатии.
+  var held = [];
+  function drop(el) { var i = held.indexOf(el); if (i >= 0) held.splice(i, 1); }
+  (function () {
+    var A = window.Audio, M = window.HTMLMediaElement && HTMLMediaElement.prototype;
+    if (!A || !M) return;
+    var play = M.play, pause = M.pause;
+    M.play = function () {
+      var el = this, r = play.call(el);
+      drop(el);
+      if (r && r.catch) r.catch(function (e) { if (e && e.name === "NotAllowedError" && held.indexOf(el) < 0) held.push(el); });
+      return r;
+    };
+    M.pause = function () { drop(this); return pause.call(this); };
+    var W = function (src) { var el = src !== undefined ? new A(src) : new A(); if (src === undefined) try { el.load(); } catch (e) {} return el; };
+    W.prototype = A.prototype;
+    try { window.Audio = W; } catch (e) {}
+  })();
+  function replay() { held.splice(0).forEach(function (el) { if (el.getAttribute("src")) { var r = el.play(); if (r && r.catch) r.catch(function () {}); } }); }
   function ctxs() { var l = acs.slice(); try { var c = window.WEBAudio && WEBAudio.audioContext; if (c && l.indexOf(c) < 0) l.push(c); } catch (e) {} return l; }
-  function wake() { ctxs().forEach(function (c) { try { if (c.state !== "running" && c.state !== "closed" && !document.hidden) c.resume(); } catch (e) {} }); }
-  ["touchend", "pointerup", "pointerdown", "mousedown", "click", "keydown"].forEach(function (ev) { document.addEventListener(ev, wake, { passive: true }); });
+  function wake() { ctxs().forEach(function (c) { try { if (c.state !== "running" && c.state !== "closed" && !document.hidden) c.resume(); } catch (e) {} }); if (!document.hidden) replay(); }
+  ["touchend", "pointerup", "pointerdown", "mousedown", "click", "keydown", "keyup"].forEach(function (ev) { document.addEventListener(ev, wake, { passive: true }); });
   document.addEventListener("visibilitychange", function () {
     ctxs().forEach(function (c) { try { if (c.state === "closed") return; if (document.hidden) c.suspend(); else c.resume(); } catch (e) {} });
   });
@@ -107,7 +131,15 @@
   function go() {
     return createUnityInstance(canvas, config, function (p) { fill.style.width = Math.round(90 + p * 10) + "%"; if (p >= .9) msg.textContent = "Пробуждение Системы…"; })
       .then(function (u) { game = u; if (String(config.dataUrl).indexOf("blob:") === 0) { try { URL.revokeObjectURL(config.dataUrl); } catch (e) {} config.dataUrl = null; }   // 16.12: 300 МБ данных — отпускаем, на айфоне память в обрез
-        var b = document.getElementById("boot"); b.style.transition = "opacity .5s"; b.style.opacity = 0; setTimeout(function () { b.remove(); }, 600); })
+        var b = document.getElementById("boot");
+        function enter() { b.style.transition = "opacity .5s"; b.style.opacity = 0; b.style.pointerEvents = "none"; setTimeout(function () { b.remove(); }, 600); }
+        // 23.12: пока игрок ничего не нажал, браузер держит звук — просим одно нажатие, и меню открывается сразу с музыкой
+        if (!ctxs().some(function (c) { return c.state === "suspended" || c.state === "interrupted"; })) { enter(); return; }
+        fill.parentNode.style.visibility = "hidden";
+        msg.textContent = "Нажми, чтобы войти"; msg.className = "tap";
+        var done = false;
+        function tap() { if (done) return; done = true; b.removeEventListener("click", tap); document.removeEventListener("keyup", tap); enter(); }
+        b.addEventListener("click", tap); document.addEventListener("keyup", tap); })
       .catch(function (e) { msg.textContent = "Не запустилось: " + e; });
   }
   document.body.appendChild(s);
