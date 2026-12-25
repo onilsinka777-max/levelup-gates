@@ -36,7 +36,7 @@
   // 21.12: версия — из ссылки (?v=12211346), она своя у каждой выкладки; раньше бралась дата сборки, и две выкладки за день
   // делили адреса кода — браузер подсовывал старый код к новым данным (у Антона остался старый знак «ты» на карте)
   var qv = /[?&]v=([^&#]+)/.exec(location.search);
-  var V = qv ? qv[1] : encodeURIComponent("2026.12.24");
+  var V = qv ? qv[1] : encodeURIComponent("2026.12.25");
   var canvas = document.getElementById("unity-canvas");
   var fill = document.getElementById("fill"), msg = document.getElementById("msg");
   var dpr = Math.min(window.devicePixelRatio || 1, /iPhone|iPad|Android/i.test(navigator.userAgent) ? 2 : 1.5);
@@ -47,7 +47,7 @@
     streamingAssetsUrl: "StreamingAssets",
     companyName: "LevelUp",
     productName: "LevelUp: Система",
-    productVersion: "2026.12.24",
+    productVersion: "2026.12.25",
     devicePixelRatio: dpr,
     showBanner: function (t, type) { if (type === "error") { msg.textContent = t; } }
   };
@@ -97,6 +97,8 @@
   // файл данных больше 100 МБ (предел GitHub Pages) лежит частями: Build/parts.json → ["….part0", …]; собираем в один кусок в памяти
   function loadParts() {
     return fetch("Build/parts.json?v=" + V, { cache: "no-cache" }).then(function (r) { return r.ok ? r.json() : null; }).catch(function () { return null; }).then(function (j) {
+      // 24.12: код берём под именем этой же выкладки — в первые минуты после обновления браузер мог смешать старый код с новыми данными
+      if (j && j.code && j.framework) { config.codeUrl = "Build/" + j.code; config.frameworkUrl = "Build/" + j.framework; }
       var list = j && (j.parts || j);
       if (!list || !list.length) return null;
       var got = new Array(list.length), sizes = new Array(list.length).fill(0), total = (j && j.total) || 0;
