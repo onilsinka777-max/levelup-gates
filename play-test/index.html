@@ -36,7 +36,7 @@
   // 21.12: версия — из ссылки (?v=12211346), она своя у каждой выкладки; раньше бралась дата сборки, и две выкладки за день
   // делили адреса кода — браузер подсовывал старый код к новым данным (у Антона остался старый знак «ты» на карте)
   var qv = /[?&]v=([^&#]+)/.exec(location.search);
-  var V = qv ? qv[1] : encodeURIComponent("2026.12.27");
+  var V = qv ? qv[1] : encodeURIComponent("2026.12.28");
   var canvas = document.getElementById("unity-canvas");
   var fill = document.getElementById("fill"), msg = document.getElementById("msg");
   var dpr = Math.min(window.devicePixelRatio || 1, /iPhone|iPad|Android/i.test(navigator.userAgent) ? 2 : 1.5);
@@ -47,7 +47,7 @@
     streamingAssetsUrl: "StreamingAssets",
     companyName: "LevelUp",
     productName: "LevelUp: Система",
-    productVersion: "2026.12.27",
+    productVersion: "2026.12.28",
     devicePixelRatio: dpr,
     showBanner: function (t, type) { if (type === "error") { msg.textContent = t; } }
   };
@@ -95,6 +95,21 @@
     ctxs().forEach(function (c) { try { if (c.state === "closed") return; if (document.hidden) c.suspend(); else c.resume(); } catch (e) {} });
   });
   // файл данных больше 100 МБ (предел GitHub Pages) лежит частями: Build/parts.json → ["….part0", …]; собираем в один кусок в памяти
+  // 28.12 (Антон, айфон: «посмотрел время — и снова загрузка»): части храним в своём хранилище страницы, повторный вход их не качает.
+  // Кэш самого браузера держит их 10 минут (так отдаёт GitHub Pages), а большие файлы Safari может и не сохранить. Хранилища нет или оно
+  // полно — просто качаем, как раньше.
+  var box = null;
+  function openBox(list) {
+    if (!window.caches) return Promise.resolve();
+    return caches.open("levelup-parts:" + location.pathname).then(function (c) {
+      return c.keys().then(function (ks) {   // прошлые сборки — убрать до закачки новой: по 350 МБ каждая
+        return Promise.all(ks.map(function (q) { if (!list.some(function (n) { return q.url === partUrl(n); })) return c.delete(q); }));
+      }).then(function () { box = c; });
+    }).catch(function () { box = null; });
+  }
+  function partUrl(name) { return new URL("Build/" + name + "?v=" + V, location.href).href; }
+  function stored(name) { return box ? box.match(partUrl(name)).then(function (r) { return r ? r.blob() : null; }).then(function (b) { return b && b.size ? b : null; }).catch(function () { return null; }) : Promise.resolve(null); }
+  function store(name, blob, want) { if (box && blob.size && (!want || blob.size === want)) box.put(partUrl(name), new Response(blob)).catch(function () {}); }
   function loadParts() {
     return fetch("Build/parts.json?v=" + V, { cache: "no-cache" }).then(function (r) { return r.ok ? r.json() : null; }).catch(function () { return null; }).then(function (j) {
       // 24.12: код берём под именем этой же выкладки — в первые минуты после обновления браузер мог смешать старый код с новыми данными
@@ -106,23 +121,29 @@
       // 21.12 (Антон: «Не скачалось: Load failed» в Safari): обрыв сети на одной части рушил всё — теперь часть качается заново
       // до 5 раз (пауза 1, 2, 4… с), и не больше 3 частей разом
       function one(name, i, tries) {
+        return stored(name).then(function (b) { if (!b) return load(name, i, tries); got[i] = b; sizes[i] = b.size; prog(); });
+      }
+      function load(name, i, tries) {
         sizes[i] = 0; prog();
         return fetch("Build/" + name + "?v=" + V).then(function (r) {
           if (!r.ok) throw new Error("часть " + name + ": " + r.status);
+          var want = r.headers.get("Content-Encoding") ? 0 : +r.headers.get("Content-Length") || 0;
           var rd = r.body && r.body.getReader ? r.body.getReader() : null;
           if (!rd) return r.arrayBuffer().then(function (b) { sizes[i] = b.byteLength; prog(); got[i] = b; });
           var chunks = [];
-          return (function pump() { return rd.read().then(function (x) { if (x.done) { got[i] = new Blob(chunks); return; } chunks.push(x.value); sizes[i] += x.value.length; prog(); return pump(); }); })();
+          return (function pump() { return rd.read().then(function (x) { if (x.done) { got[i] = new Blob(chunks); store(name, got[i], want); return; } chunks.push(x.value); sizes[i] += x.value.length; prog(); return pump(); }); })();
         }).catch(function (e) {
           if (tries >= 5) throw e;
           msg.textContent = "Связь прервалась, докачиваю…";
-          return new Promise(function (ok) { setTimeout(ok, 1000 * Math.pow(2, tries)); }).then(function () { return one(name, i, tries + 1); });
+          return new Promise(function (ok) { setTimeout(ok, 1000 * Math.pow(2, tries)); }).then(function () { return load(name, i, tries + 1); });
         });
       }
       var next = 0;
       function lane() { if (next >= list.length) return Promise.resolve(); var i = next++; return one(list[i], i, 0).then(lane); }
-      var lanes = []; for (var k = 0; k < Math.min(3, list.length); k++) lanes.push(lane());
-      return Promise.all(lanes).then(function () { var u = URL.createObjectURL(new Blob(got)); got = null; return u; });   // 16.12: части больше не держим
+      return openBox(list).then(function () {
+        var lanes = []; for (var k = 0; k < Math.min(3, list.length); k++) lanes.push(lane());
+        return Promise.all(lanes);
+      }).then(function () { var u = URL.createObjectURL(new Blob(got)); got = null; return u; });   // 16.12: части больше не держим
     });
   }
   var s = document.createElement("script");
