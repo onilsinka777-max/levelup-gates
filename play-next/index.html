@@ -25,6 +25,16 @@
   #turn .ph { width: 56px; height: 92px; border: 3px solid #4fc3ff; border-radius: 12px; animation: rot 1.8s ease-in-out infinite; box-shadow: 0 0 16px #4fc3ff88; }
   @keyframes rot { 0%, 25% { transform: rotate(0); } 60%, 100% { transform: rotate(-90deg); } }
   @media (orientation: portrait) and (pointer: coarse) { #turn { display: flex; } }
+  /* 29.12 (Антон, айфон: «клавиатура занимает всё место, выглядит ужасно»): поле, куда печатают на телефоне. Движок рисует белую полосу
+     поверх клавиатуры, а в горизонтальном виде там почти нет места. Ставим её наверх, где игра ещё видна, и одеваем как окно Системы.
+     Свои стили движок пишет в атрибут style при каждом открытии, поэтому правила здесь с !important. Кегль 17: меньше 16 Safari приближает страницу. */
+  .sysin { position: fixed !important; box-sizing: border-box !important; top: calc(var(--vvt, 0px) + max(8px, env(safe-area-inset-top))) !important; bottom: auto !important; left: 50% !important; transform: translateX(-50%); width: min(560px, calc(100vw - 2 * max(16px, env(safe-area-inset-left), env(safe-area-inset-right)))) !important; margin: 0 !important; padding: 8px 8px 8px 16px !important; display: flex; flex-wrap: wrap; align-items: center; gap: 2px 10px; border: 1px solid rgba(95, 208, 255, .6) !important; border-left: 3px solid #5fd0ff !important; border-radius: 6px !important; background: linear-gradient(180deg, rgba(10, 20, 42, .96), rgba(6, 11, 26, .96)) !important; box-shadow: 0 0 22px rgba(95, 208, 255, .28), 0 10px 30px rgba(0, 0, 0, .5); font: 500 17px/1.3 -apple-system, "Segoe UI", Roboto, sans-serif !important; z-index: 6; animation: sysin .16s ease-out; }
+  @keyframes sysin { from { opacity: 0; } }
+  .sysin label { flex: 0 0 100%; overflow: hidden; white-space: nowrap; text-overflow: ellipsis; font-size: 11px; font-weight: 600; letter-spacing: .04em; color: #7fb6d8; }
+  .sysin input, .sysin textarea { flex: 1 1 0; min-width: 0; box-sizing: border-box; width: auto !important; height: 40px !important; margin: 0; padding: 0 !important; border: 0 !important; border-radius: 0 !important; background: transparent !important; color: #fff !important; caret-color: #5fd0ff; font: inherit; -webkit-appearance: none; appearance: none; cursor: text !important; -webkit-user-select: text; user-select: text; touch-action: manipulation; }
+  .sysin textarea { height: 66px !important; padding: 4px 0 !important; touch-action: pan-y; }
+  .sysin input::placeholder, .sysin textarea::placeholder { color: rgba(170, 205, 230, .5); }
+  .sysin button { position: static !important; flex: 0 0 auto; width: auto !important; height: 40px !important; padding: 0 18px !important; border: 1px solid rgba(140, 200, 255, .8) !important; border-radius: 4px !important; background: linear-gradient(180deg, #2c78ff, #1850c8) !important; color: #fff !important; font: 700 15px/1 -apple-system, "Segoe UI", Roboto, sans-serif; -webkit-appearance: none; appearance: none; }
 </style>
 </head>
 <body>
@@ -36,7 +46,7 @@
   // 21.12: версия — из ссылки (?v=12211346), она своя у каждой выкладки; раньше бралась дата сборки, и две выкладки за день
   // делили адреса кода — браузер подсовывал старый код к новым данным (у Антона остался старый знак «ты» на карте)
   var qv = /[?&]v=([^&#]+)/.exec(location.search);
-  var V = qv ? qv[1] : encodeURIComponent("2026.12.29");
+  var V = qv ? qv[1] : encodeURIComponent("2026.12.30");
   var canvas = document.getElementById("unity-canvas");
   var fill = document.getElementById("fill"), msg = document.getElementById("msg");
   var dpr = Math.min(window.devicePixelRatio || 1, /iPhone|iPad|Android/i.test(navigator.userAgent) ? 2 : 1.5);
@@ -47,7 +57,7 @@
     streamingAssetsUrl: "StreamingAssets",
     companyName: "LevelUp",
     productName: "LevelUp: Система",
-    productVersion: "2026.12.29",
+    productVersion: "2026.12.30",
     devicePixelRatio: dpr,
     showBanner: function (t, type) { if (type === "error") { msg.textContent = t; } }
   };
@@ -114,6 +124,8 @@
     return fetch("Build/parts.json?v=" + V, { cache: "no-cache" }).then(function (r) { return r.ok ? r.json() : null; }).catch(function () { return null; }).then(function (j) {
       // 24.12: код берём под именем этой же выкладки — в первые минуты после обновления браузер мог смешать старый код с новыми данными
       if (j && j.code && j.framework) { config.codeUrl = "Build/" + j.code; config.frameworkUrl = "Build/" + j.framework; }
+      // 29.12: телефону — облегчённый набор (tools/web_lite.py): без крупного слоя текстур, который он и так не рисует; без «lite» всё как раньше
+      if (j && j.lite && j.lite.parts && j.lite.parts.length && /iPhone|iPad|iPod|Android/i.test(navigator.userAgent)) { j.parts = j.lite.parts; j.total = j.lite.total; }
       var list = j && (j.parts || j);
       if (!list || !list.length) return null;
       var got = new Array(list.length), sizes = new Array(list.length).fill(0), total = (j && j.total) || 0;
@@ -165,6 +177,29 @@
         b.addEventListener("click", tap); document.addEventListener("keyup", tap); })
       .catch(function (e) { msg.textContent = "Не запустилось: " + e; });
   }
+  // 29.12: поле ввода движка (на телефоне: контейнер с input или textarea и кнопкой «OK») одеваем в класс sysin, стили выше.
+  // Сам движок и вставка из буфера не тронуты: он по-прежнему читает value этого поля и закрывает его по «OK», Enter или потере фокуса.
+  (function () {
+    var vv = window.visualViewport, on = null;
+    function place() { if (on) on.style.setProperty("--vvt", (vv ? Math.max(0, vv.offsetTop) : 0) + "px"); }
+    // клавиатура ушла: Safari иногда оставляет страницу сдвинутой, и касания бьют мимо кнопок игры
+    function home() { if (!on && (window.scrollY || window.scrollX || document.documentElement.scrollTop || document.body.scrollTop)) { window.scrollTo(0, 0); document.documentElement.scrollTop = document.body.scrollTop = 0; } }
+    function dress(box) {
+      var f = box.input, b = box.okButton;
+      if (!f || !b || box.classList.contains("sysin")) return;
+      box.classList.add("sysin"); on = box;
+      if (f.placeholder) { var l = document.createElement("label"); l.textContent = f.placeholder; box.insertBefore(l, f); f.placeholder = "Печатай здесь"; }
+      b.textContent = "Готово"; f.setAttribute("enterkeyhint", box.multiline ? "enter" : "done"); f.setAttribute("autocomplete", "off");
+      place();
+    }
+    new MutationObserver(function (ms) {
+      ms.forEach(function (m) {
+        m.addedNodes.forEach(function (n) { if (n.nodeName === "DIV" && n.input) dress(n); });
+        m.removedNodes.forEach(function (n) { if (n === on) { on = null; home(); setTimeout(home, 350); } });
+      });
+    }).observe(document.body, { childList: true });
+    if (vv) { vv.addEventListener("resize", function () { place(); setTimeout(home, 60); }); vv.addEventListener("scroll", place); }
+  })();
   document.body.appendChild(s);
 </script>
 </body>
