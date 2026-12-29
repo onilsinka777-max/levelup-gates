@@ -1,0 +1,171 @@
+<!DOCTYPE html>
+<html lang="ru">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, height=device-height, initial-scale=1, maximum-scale=1, user-scalable=no, viewport-fit=cover">
+<meta name="apple-mobile-web-app-capable" content="yes">
+<meta name="mobile-web-app-capable" content="yes">
+<meta name="apple-mobile-web-app-status-bar-style" content="black-translucent">
+<meta name="apple-mobile-web-app-title" content="LevelUp">
+<meta name="theme-color" content="#04050c">
+<link rel="apple-touch-icon" href="apple-touch-icon.png">
+<link rel="manifest" href="manifest.json">
+<title>LevelUp: Система</title>
+<style>
+  html, body { margin: 0; padding: 0; width: 100%; height: 100%; background: #04050c; overflow: hidden; touch-action: none; -webkit-user-select: none; user-select: none; -webkit-touch-callout: none; }
+  #unity-canvas { position: fixed; inset: 0; width: 100vw; height: 100vh; height: 100dvh; display: block; background: #04050c; outline: none; }
+  #boot { position: fixed; inset: 0; display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 18px; color: #bfe9ff; font: 600 15px/1.4 -apple-system, "Segoe UI", Roboto, sans-serif; letter-spacing: .08em; z-index: 5; background: radial-gradient(ellipse at 50% 40%, #0b1430 0%, #04050c 70%); }
+  #boot h1 { margin: 0; font-size: 34px; letter-spacing: .32em; color: #fff; text-shadow: 0 0 18px #4fc3ff, 0 0 42px #1d6cff; }
+  #boot .bar { width: min(320px, 70vw); height: 6px; border-radius: 3px; background: #10203c; overflow: hidden; box-shadow: 0 0 12px #1d6cff55; }
+  #boot .fill { height: 100%; width: 0; background: linear-gradient(90deg, #4fc3ff, #9fe6ff); transition: width .2s; }
+  #boot small { opacity: .65; letter-spacing: .04em; font-weight: 500; text-align: center; padding: 0 24px; }
+  #boot small.tap { opacity: 1; font-size: 17px; letter-spacing: .08em; color: #fff; cursor: pointer; animation: tap 1.6s ease-in-out infinite; }
+  @keyframes tap { 50% { opacity: .45; } }
+  #turn { position: fixed; inset: 0; display: none; flex-direction: column; align-items: center; justify-content: center; gap: 16px; z-index: 10; background: #04050ce8; color: #fff; font: 600 18px/1.4 -apple-system, Roboto, sans-serif; text-align: center; padding: 24px; }
+  #turn .ph { width: 56px; height: 92px; border: 3px solid #4fc3ff; border-radius: 12px; animation: rot 1.8s ease-in-out infinite; box-shadow: 0 0 16px #4fc3ff88; }
+  @keyframes rot { 0%, 25% { transform: rotate(0); } 60%, 100% { transform: rotate(-90deg); } }
+  @media (orientation: portrait) and (pointer: coarse) { #turn { display: flex; } }
+</style>
+</head>
+<body>
+<canvas id="unity-canvas" tabindex="-1"></canvas>
+<div id="boot"><h1>СИСТЕМА</h1><div class="bar"><div class="fill" id="fill"></div></div><small id="msg">Загрузка… в первый раз около минуты, дальше — быстро</small></div>
+<div id="turn"><div class="ph"></div>Поверни телефон горизонтально<small style="opacity:.6;font-weight:500">игра — в горизонтальном виде</small></div>
+<script>
+  // версия сборки в адресах файлов: новая выкладка не смешивается со старыми частями из кэша браузера
+  // 21.12: версия — из ссылки (?v=12211346), она своя у каждой выкладки; раньше бралась дата сборки, и две выкладки за день
+  // делили адреса кода — браузер подсовывал старый код к новым данным (у Антона остался старый знак «ты» на карте)
+  var qv = /[?&]v=([^&#]+)/.exec(location.search);
+  var V = qv ? qv[1] : encodeURIComponent("2026.12.29");
+  var canvas = document.getElementById("unity-canvas");
+  var fill = document.getElementById("fill"), msg = document.getElementById("msg");
+  var dpr = Math.min(window.devicePixelRatio || 1, /iPhone|iPad|Android/i.test(navigator.userAgent) ? 2 : 1.5);
+  var config = {
+    dataUrl: "Build/WebGL.data.unityweb?v=" + V,
+    frameworkUrl: "Build/WebGL.framework.js.unityweb?v=" + V,
+    codeUrl: "Build/WebGL.wasm.unityweb?v=" + V,
+    streamingAssetsUrl: "StreamingAssets",
+    companyName: "LevelUp",
+    productName: "LevelUp: Система",
+    productVersion: "2026.12.29",
+    devicePixelRatio: dpr,
+    showBanner: function (t, type) { if (type === "error") { msg.textContent = t; } }
+  };
+  var game = null;
+  // вкладка в фоне — звук стоп (Антон: «сворачиваю сайт, а музыка продолжает играть»)
+  // 16.12 (Антон, айфон: «нет музыки»): Safari глушит веб-звук переключателем «Без звука» — просим режим воспроизведения, как у плеера;
+  // и будим звук на первое касание (iOS запускает его только из жеста)
+  try { if (navigator.audioSession) navigator.audioSession.type = "playback"; } catch (e) {}
+  // 20.12 (Антон, Safari на Маке: «почему я играю без звука?»): WEBAudio у Unity 6 не лежит в window — будили пустоту.
+  // Запоминаем каждый AudioContext, что создаёт движок, и будим/глушим их сами.
+  var acs = [];
+  ["AudioContext", "webkitAudioContext"].forEach(function (n) {
+    var C = window[n];
+    if (!C || C.__vrata) return;
+    var W = function (o) { var c = o !== undefined ? new C(o) : new C(); acs.push(c); return c; };
+    W.prototype = C.prototype; W.__vrata = true;
+    try { window[n] = W; } catch (e) {}
+  });
+  // 23.12 (Антон, Safari на Маке: «музыки в главном меню нет»): длинные дорожки в Safari играет тег Audio, а его play() браузер
+  // разрешает только внутри нажатия. Движок зовёт play() чуть позже нажатия, получает отказ и молча забывает дорожку. Поэтому:
+  // 1) load() на теге, созданном во время нажатия, снимает с него запрет (движок в mousedown готовит себе запас таких тегов);
+  // 2) дорожку, которой всё же отказали, запускаем на следующем нажатии.
+  var held = [];
+  function drop(el) { var i = held.indexOf(el); if (i >= 0) held.splice(i, 1); }
+  (function () {
+    var A = window.Audio, M = window.HTMLMediaElement && HTMLMediaElement.prototype;
+    if (!A || !M) return;
+    var play = M.play, pause = M.pause;
+    M.play = function () {
+      var el = this, r = play.call(el);
+      drop(el);
+      if (r && r.catch) r.catch(function (e) { if (e && e.name === "NotAllowedError" && held.indexOf(el) < 0) held.push(el); });
+      return r;
+    };
+    M.pause = function () { drop(this); return pause.call(this); };
+    var W = function (src) { var el = src !== undefined ? new A(src) : new A(); if (src === undefined) try { el.load(); } catch (e) {} return el; };
+    W.prototype = A.prototype;
+    try { window.Audio = W; } catch (e) {}
+  })();
+  function replay() { held.splice(0).forEach(function (el) { if (el.getAttribute("src")) { var r = el.play(); if (r && r.catch) r.catch(function () {}); } }); }
+  function ctxs() { var l = acs.slice(); try { var c = window.WEBAudio && WEBAudio.audioContext; if (c && l.indexOf(c) < 0) l.push(c); } catch (e) {} return l; }
+  function wake() { ctxs().forEach(function (c) { try { if (c.state !== "running" && c.state !== "closed" && !document.hidden) c.resume(); } catch (e) {} }); if (!document.hidden) replay(); }
+  ["touchend", "pointerup", "pointerdown", "mousedown", "click", "keydown", "keyup"].forEach(function (ev) { document.addEventListener(ev, wake, { passive: true }); });
+  document.addEventListener("visibilitychange", function () {
+    ctxs().forEach(function (c) { try { if (c.state === "closed") return; if (document.hidden) c.suspend(); else c.resume(); } catch (e) {} });
+  });
+  // файл данных больше 100 МБ (предел GitHub Pages) лежит частями: Build/parts.json → ["….part0", …]; собираем в один кусок в памяти
+  // 28.12 (Антон, айфон: «посмотрел время — и снова загрузка»): части храним в своём хранилище страницы, повторный вход их не качает.
+  // Кэш самого браузера держит их 10 минут (так отдаёт GitHub Pages), а большие файлы Safari может и не сохранить. Хранилища нет или оно
+  // полно — просто качаем, как раньше.
+  var box = null;
+  function openBox(list) {
+    if (!window.caches) return Promise.resolve();
+    return caches.open("levelup-parts:" + location.pathname).then(function (c) {
+      return c.keys().then(function (ks) {   // прошлые сборки — убрать до закачки новой: по 350 МБ каждая
+        return Promise.all(ks.map(function (q) { if (!list.some(function (n) { return q.url === partUrl(n); })) return c.delete(q); }));
+      }).then(function () { box = c; });
+    }).catch(function () { box = null; });
+  }
+  function partUrl(name) { return new URL("Build/" + name + "?v=" + V, location.href).href; }
+  function stored(name) { return box ? box.match(partUrl(name)).then(function (r) { return r ? r.blob() : null; }).then(function (b) { return b && b.size ? b : null; }).catch(function () { return null; }) : Promise.resolve(null); }
+  function store(name, blob, want) { if (box && blob.size && (!want || blob.size === want)) box.put(partUrl(name), new Response(blob)).catch(function () {}); }
+  function loadParts() {
+    return fetch("Build/parts.json?v=" + V, { cache: "no-cache" }).then(function (r) { return r.ok ? r.json() : null; }).catch(function () { return null; }).then(function (j) {
+      // 24.12: код берём под именем этой же выкладки — в первые минуты после обновления браузер мог смешать старый код с новыми данными
+      if (j && j.code && j.framework) { config.codeUrl = "Build/" + j.code; config.frameworkUrl = "Build/" + j.framework; }
+      var list = j && (j.parts || j);
+      if (!list || !list.length) return null;
+      var got = new Array(list.length), sizes = new Array(list.length).fill(0), total = (j && j.total) || 0;
+      function prog() { var s = 0; for (var i = 0; i < sizes.length; i++) s += sizes[i]; fill.style.width = Math.round(Math.min(.9, total ? s / total * .9 : 0) * 100) + "%"; }
+      // 21.12 (Антон: «Не скачалось: Load failed» в Safari): обрыв сети на одной части рушил всё — теперь часть качается заново
+      // до 5 раз (пауза 1, 2, 4… с), и не больше 3 частей разом
+      function one(name, i, tries) {
+        return stored(name).then(function (b) { if (!b) return load(name, i, tries); got[i] = b; sizes[i] = b.size; prog(); });
+      }
+      function load(name, i, tries) {
+        sizes[i] = 0; prog();
+        return fetch("Build/" + name + "?v=" + V).then(function (r) {
+          if (!r.ok) throw new Error("часть " + name + ": " + r.status);
+          var want = r.headers.get("Content-Encoding") ? 0 : +r.headers.get("Content-Length") || 0;
+          var rd = r.body && r.body.getReader ? r.body.getReader() : null;
+          if (!rd) return r.arrayBuffer().then(function (b) { sizes[i] = b.byteLength; prog(); got[i] = b; });
+          var chunks = [];
+          return (function pump() { return rd.read().then(function (x) { if (x.done) { got[i] = new Blob(chunks); store(name, got[i], want); return; } chunks.push(x.value); sizes[i] += x.value.length; prog(); return pump(); }); })();
+        }).catch(function (e) {
+          if (tries >= 5) throw e;
+          msg.textContent = "Связь прервалась, докачиваю…";
+          return new Promise(function (ok) { setTimeout(ok, 1000 * Math.pow(2, tries)); }).then(function () { return load(name, i, tries + 1); });
+        });
+      }
+      var next = 0;
+      function lane() { if (next >= list.length) return Promise.resolve(); var i = next++; return one(list[i], i, 0).then(lane); }
+      return openBox(list).then(function () {
+        var lanes = []; for (var k = 0; k < Math.min(3, list.length); k++) lanes.push(lane());
+        return Promise.all(lanes);
+      }).then(function () { var u = URL.createObjectURL(new Blob(got)); got = null; return u; });   // 16.12: части больше не держим
+    });
+  }
+  var s = document.createElement("script");
+  s.src = "Build/WebGL.loader.js?v=" + V;
+  s.onload = function () {
+    loadParts().then(function (u) { if (u) { config.dataUrl = u; msg.textContent = "Распаковка…"; } return go(); }).catch(function (e) { msg.textContent = "Не скачалось: " + e.message; });
+  };
+  function go() {
+    return createUnityInstance(canvas, config, function (p) { fill.style.width = Math.round(90 + p * 10) + "%"; if (p >= .9) msg.textContent = "Пробуждение Системы…"; })
+      .then(function (u) { game = u; if (String(config.dataUrl).indexOf("blob:") === 0) { try { URL.revokeObjectURL(config.dataUrl); } catch (e) {} config.dataUrl = null; }   // 16.12: 300 МБ данных — отпускаем, на айфоне память в обрез
+        var b = document.getElementById("boot");
+        function enter() { b.style.transition = "opacity .5s"; b.style.opacity = 0; b.style.pointerEvents = "none"; setTimeout(function () { b.remove(); }, 600); }
+        // 23.12: пока игрок ничего не нажал, браузер держит звук — просим одно нажатие, и меню открывается сразу с музыкой
+        if (!ctxs().some(function (c) { return c.state === "suspended" || c.state === "interrupted"; })) { enter(); return; }
+        fill.parentNode.style.visibility = "hidden";
+        msg.textContent = "Нажми, чтобы войти"; msg.className = "tap";
+        var done = false;
+        function tap() { if (done) return; done = true; b.removeEventListener("click", tap); document.removeEventListener("keyup", tap); enter(); }
+        b.addEventListener("click", tap); document.addEventListener("keyup", tap); })
+      .catch(function (e) { msg.textContent = "Не запустилось: " + e; });
+  }
+  document.body.appendChild(s);
+</script>
+</body>
+</html>
