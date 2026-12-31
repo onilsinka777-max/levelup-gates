@@ -216,16 +216,21 @@
   // 28.12 (Антон, айфон: «посмотрел время — и снова загрузка»): части храним в своём хранилище страницы, повторный вход их не качает.
   // Кэш самого браузера держит их 10 минут (так отдаёт GitHub Pages), а большие файлы Safari может и не сохранить. Хранилища нет или оно
   // полно — просто качаем, как раньше.
-  var box = null;
+  // 31.12 (Антон: «очень долго грузится новая версия»): куски b.<отпечаток>.bin (tools/web_bits.py) зовутся по содержимому. Хранилище у них одно
+  // на пробную и обычную ссылки, и новая сборка качает только изменившиеся куски, а не все 600 МБ.
+  var box = null, bits = false;
+  function isBit(name) { return name.slice(0, 2) === "b."; }
   function openBox(list) {
+    bits = list.every(isBit);
     if (!window.caches) return Promise.resolve();
-    return caches.open("levelup-parts:" + location.pathname).then(function (c) {
+    if (bits) caches.delete("levelup-parts:" + location.pathname).catch(function () {});   // части прежнего вида больше не нужны, это 600 МБ
+    return caches.open(bits ? "levelup-bits" : "levelup-parts:" + location.pathname).then(function (c) {
       return c.keys().then(function (ks) {   // прошлые сборки — убрать до закачки новой: по 350 МБ каждая
         return Promise.all(ks.map(function (q) { if (!list.some(function (n) { return q.url === partUrl(n); })) return c.delete(q); }));
       }).then(function () { box = c; });
     }).catch(function () { box = null; });
   }
-  function partUrl(name) { return new URL("Build/" + name + "?v=" + V, location.href).href; }
+  function partUrl(name) { if (isBit(name)) return location.origin + "/levelup-bits/" + name; return new URL("Build/" + name + "?v=" + V, location.href).href; }
   function stored(name) { return box ? box.match(partUrl(name)).then(function (r) { return r ? r.blob() : null; }).then(function (b) { return b && b.size ? b : null; }).catch(function () { return null; }) : Promise.resolve(null); }
   function store(name, blob, want) { if (box && blob.size && (!want || blob.size === want)) box.put(partUrl(name), new Response(blob)).catch(function () {}); }
   // 30.12 (Антон, айфон: «Не скачалось: часть … 404»): пока игрок качал, вышла новая сборка, и прежних частей на сайте уже нет.
@@ -244,6 +249,21 @@
     });
   }
   function never() { return new Promise(function () {}); }   // страница уже уходит на новый адрес
+  // куски лежат в gzip: распаковывает сам браузер, по два разом; в старом Safari (до 16.4) — маленький распаковщик inflate.js
+  function plain(b) {
+    if (!(b instanceof Blob)) b = new Blob([b]);
+    if (window.DecompressionStream) return new Response(b.stream().pipeThrough(new DecompressionStream("gzip"))).blob();
+    return Promise.all([b.arrayBuffer(), inflater()]).then(function (a) { return new Blob([window.fflate.gunzipSync(new Uint8Array(a[0]))]); });
+  }
+  var inf = null;
+  function inflater() {
+    return inf || (inf = new Promise(function (ok, no) { var t = document.createElement("script"); t.src = "Build/inflate.js"; t.onload = ok; t.onerror = function () { no(new Error("распаковщик")); }; document.head.appendChild(t); }));
+  }
+  function unpack(got) {
+    var i = 0; boot.stage(.9, "Распаковываю");
+    function go() { if (i >= got.length) return Promise.resolve(); var k = i++; return plain(got[k]).then(function (b) { got[k] = b; }).then(go); }
+    return Promise.all([go(), go()]);
+  }
   function loadParts() {
     return fetch("Build/parts.json?v=" + V, { cache: "no-cache" }).then(function (r) { return r.ok ? r.json() : null; }).catch(function () { return null; }).then(function (j) {
       // 24.12: код берём под именем этой же выкладки — в первые минуты после обновления браузер мог смешать старый код с новыми данными
@@ -261,7 +281,7 @@
       }
       function load(name, i, tries) {
         sizes[i] = 0; prog();
-        return fetch("Build/" + name + "?v=" + V).then(function (r) {
+        return fetch("Build/" + name + (isBit(name) ? "" : "?v=" + V)).then(function (r) {
           if (!r.ok) { var er = new Error("часть " + name + ": " + r.status); er.gone = r.status === 404; throw er; }
           var want = r.headers.get("Content-Encoding") ? 0 : +r.headers.get("Content-Length") || 0;
           var rd = r.body && r.body.getReader ? r.body.getReader() : null;
@@ -280,9 +300,9 @@
       var next = 0;
       function lane() { if (next >= list.length) return Promise.resolve(); var i = next++; return one(list[i], i, 0).then(lane); }
       return openBox(list).then(function () {
-        var lanes = []; for (var k = 0; k < Math.min(3, list.length); k++) lanes.push(lane());
+        var lanes = []; for (var k = 0; k < Math.min(bits ? 6 : 3, list.length); k++) lanes.push(lane());
         return Promise.all(lanes);
-      }).then(function () { var u = URL.createObjectURL(new Blob(got)); got = null; return u; });   // 16.12: части больше не держим
+      }).then(function () { if (bits) return unpack(got); }).then(function () { var u = URL.createObjectURL(new Blob(got)); got = null; return u; });   // 16.12: части больше не держим
     });
   }
   var s = document.createElement("script");
