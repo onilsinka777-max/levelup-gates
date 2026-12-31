@@ -1,0 +1,62 @@
+<!DOCTYPE html>
+<html lang="ru"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><meta name="robots" content="noindex">
+<title>LevelUp: герой с пробной ссылки</title>
+<style>
+body{margin:0;background:#070b1c;color:#dfe9ff;font:17px/1.5 -apple-system,system-ui,sans-serif}
+main{max-width:560px;margin:0 auto;padding:32px 20px 60px}
+h1{font-size:26px;line-height:1.2;margin:0 0 12px}
+.c{border:1px solid #2b4a78;background:#0d1630;padding:14px 16px;margin:12px 0}
+.c b{display:block;font-size:19px}.c span{color:#9db4d8}
+button,a.b{display:block;box-sizing:border-box;width:100%;padding:15px;margin:12px 0;border:0;background:#2f6bff;color:#fff;font-family:inherit;font-size:17px;font-weight:600;line-height:1.3;text-align:center;text-decoration:none;cursor:pointer}
+button.g{background:#1a2748}button:disabled{opacity:.45;cursor:default}
+[hidden]{display:none!important}
+#m{white-space:pre-line;font-weight:600}.ok{color:#6fe3a0}.no{color:#ff9aa8}
+</style></head><body><main>
+<h1>Герой с пробной ссылки</h1>
+<p>Страница положит его в «Сохранённые герои» обычной игры в этом же браузере. Герой на пробной ссылке и герой обычной игры останутся как есть.</p>
+<p><strong>Сначала закрой все вкладки с игрой.</strong></p>
+<div class="c"><span>На пробной ссылке</span><b id="a">ищу…</b></div>
+<div class="c"><span>В обычной игре</span><b id="z">ищу…</b></div>
+<button id="go" disabled>Вкладки закрыты, перенести</button>
+<p id="m" aria-live="polite"></p>
+<a class="b" id="play" href="../play-test/" hidden>Открыть обычную игру</a>
+<button id="dl" class="g" hidden>Скачать копию героя файлом</button>
+</main><script>
+// Папка браузера у каждой ссылки своя, её имя это md5 адреса без последней черты. Чужое только читаем, пишем один файл: список сохранённых героев обычной игры.
+const FROM='/idbfs/cab184ded9c0d8c08d2ec4a72252cddf',TO='/idbfs/9140648ef0b2b9aee2ad3b2fda765b22',SAVE='/levelup_gates_v3.json',SLOTS='/levelup_gates_v3_slots.json';
+const $=i=>document.getElementById(i),W=q=>new Promise((y,n)=>{q.onsuccess=()=>y(q.result);q.onerror=()=>n(q.error)});
+let db,hero;
+const say=(t,c)=>{$('m').textContent=t;$('m').className=c||''};
+const store=m=>db.transaction('FILE_DATA',m).objectStore('FILE_DATA');
+const read=async k=>{const v=await W(store('readonly').get(k));return v&&v.contents?{v,text:new TextDecoder().decode(v.contents)}:null};
+const line=p=>(p.name||'Пробуждённый')+' · ур. '+(p.level||1);
+async function start(){
+  const names=indexedDB.databases?(await indexedDB.databases()).map(d=>d.name):['/idbfs'];
+  if(!names.includes('/idbfs')){$('a').textContent=$('z').textContent='нет';say('В этом браузере игру ещё не открывали. Открой страницу там, где играл на пробной ссылке.','no');return}
+  db=await W(indexedDB.open('/idbfs'));db.onversionchange=()=>db.close();
+  const a=await read(FROM+SAVE),z=await read(TO+SAVE);
+  if(a){const p=JSON.parse(a.text);hero={text:a.text,p,mode:a.v.mode};$('a').textContent=line(p);$('dl').hidden=false}else $('a').textContent='нет';
+  $('z').textContent=z?line(JSON.parse(z.text)):'нет';
+  if(!a)say('Героя с пробной ссылки в этом браузере нет. Открой страницу там, где на ней играл.','no');
+  else if(!z)say('Обычную игру здесь ещё не открывали. Открой её один раз, дождись главного экрана, закрой и вернись сюда.','no');
+  else $('go').disabled=false;
+}
+$('go').onclick=async()=>{
+  $('go').disabled=true;
+  try{
+    const key=TO+SLOTS,old=await read(key);let L=[];
+    if(old){L=JSON.parse(old.text);if(!Array.isArray(L))throw new Error('список героев не читается')}
+    if(!L.some(s=>s&&s.data===hero.text)){
+      const lv=hero.p.level||1,e=hero.p.exam,top=lv>=100&&(!e||e.old||e.s3),R=[1, 6, 16, 31, 46, 66],rank=top?'N':[...'EDCBAS'].reverse().find((_,i)=>lv>=R[R.length-1-i]);
+      L.push({t:(hero.p.u3d&&hero.p.u3d.at)||Date.now(),name:hero.p.name||'Пробуждённый',level:lv,rank,data:hero.text});
+      await W(store('readwrite').put({timestamp:new Date(),mode:hero.mode,contents:new TextEncoder().encode(JSON.stringify(L))},key));
+    }
+    const c=await read(key);
+    if(!c||!JSON.parse(c.text).some(s=>s.data===hero.text))throw new Error('запись не подтвердилась');
+    say('Готово. Открой обычную игру, на главном экране нажми «Сохранённые герои» и выбери «'+line(hero.p)+'». Прежний герой займёт его место в этом списке.','ok');
+    $('play').hidden=false;
+  }catch(e){say('Не получилось: '+e.message+'. Герои не изменились.','no');$('go').disabled=false}
+};
+$('dl').onclick=()=>{const u=URL.createObjectURL(new Blob([hero.text],{type:'application/json'}));const x=document.createElement('a');x.href=u;x.download='levelup-geroy.json';x.click();setTimeout(()=>URL.revokeObjectURL(u),1e4)};
+start().catch(e=>say('Не получилось прочитать: '+e.message,'no'));
+</script></body></html>
