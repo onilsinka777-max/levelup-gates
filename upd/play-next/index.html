@@ -104,7 +104,7 @@
   // 21.12: версия — из ссылки (?v=12211346), она своя у каждой выкладки; раньше бралась дата сборки, и две выкладки за день
   // делили адреса кода — браузер подсовывал старый код к новым данным (у Антона остался старый знак «ты» на карте)
   var qv = /[?&]v=([^&#]+)/.exec(location.search);
-  var V = qv ? qv[1] : encodeURIComponent("2027.1.1");
+  var V = qv ? qv[1] : encodeURIComponent("2027.1.2");
   var canvas = document.getElementById("unity-canvas");
   var fill = document.getElementById("fill"), msg = document.getElementById("msg");
   // экран загрузки: рябь, огни, советы и честный счёт (сколько скачано, сколько осталось, пропала ли сеть)
@@ -165,7 +165,7 @@
     streamingAssetsUrl: "StreamingAssets",
     companyName: "LevelUp",
     productName: "LevelUp: Система",
-    productVersion: "2027.1.1",
+    productVersion: "2027.1.2",
     devicePixelRatio: dpr,
     showBanner: function (t, type) { if (type === "error") { msg.textContent = t; } }
   };
@@ -307,9 +307,12 @@
     return Promise.all([go(), go()]);
   }
   function loadParts() {
-    return fetch("Build/parts.json?v=" + V, { cache: "no-cache" }).then(function (r) { return r.ok ? r.json() : null; }).catch(function () { return null; }).then(function (j) {
+    // 2.01: в пробе живут рядом две последние сборки: список для номера из ссылки лежит отдельно (parts.НОМЕР.json), прежняя ссылка открывает прежнюю игру
+    var own = /\/upd\/play-next\//.test(location.pathname) && /^\d+$/.test(V), pinned = false;
+    function list0(name) { return fetch("Build/" + name + "?v=" + V, { cache: "no-cache" }).then(function (r) { return r.ok ? r.json() : null; }).catch(function () { return null; }); }
+    return (own ? list0("parts." + V + ".json").then(function (j) { pinned = !!j; return j || list0("parts.json"); }) : list0("parts.json")).then(function (j) {
       // 24.12: код берём под именем этой же выкладки — в первые минуты после обновления браузер мог смешать старый код с новыми данными
-      if (j && j.code && j.framework) { config.codeUrl = "Build/" + j.code; config.frameworkUrl = "Build/" + j.framework; used = j.framework; }
+      if (j && j.code && j.framework) { config.codeUrl = "Build/" + j.code; config.frameworkUrl = "Build/" + j.framework; used = pinned ? "" : j.framework; }
       // 29.12: телефону — облегчённый набор (tools/web_lite.py): без крупного слоя текстур, который он и так не рисует; без «lite» всё как раньше
       if (j && j.lite && j.lite.parts && j.lite.parts.length && /iPhone|iPad|iPod|Android/i.test(navigator.userAgent)) { j.parts = j.lite.parts; j.total = j.lite.total; }
       var list = j && (j.parts || j);
