@@ -209,6 +209,23 @@
     W.prototype = C.prototype; W.__vrata = true;
     try { window[n] = W; } catch (e) {}
   });
+  // 2.01: в больших боях сумма звуков уходила за предел (пик до 2.0) и хрипела. Перед колонками стоит ограничитель:
+  // обычная громкость та же, срезаются только пики. Не вышло — звук идёт как раньше.
+  try {
+    var NP = window.AudioNode && AudioNode.prototype, join = NP && NP.connect;
+    if (join && window.AudioDestinationNode) NP.connect = function (to) {
+      if (!(to instanceof AudioDestinationNode) || this.__last || acs.indexOf(to.context) < 0) return join.apply(this, arguments);
+      try {
+        var x = to.context;
+        if (!x.__lim) {
+          var l = x.createDynamicsCompressor(), g = x.createGain();
+          l.threshold.value = -6; l.knee.value = 4; l.ratio.value = 20; l.attack.value = .002; l.release.value = .18; g.gain.value = .68;
+          join.call(l, g); g.__last = true; join.call(g, to); x.__lim = l;
+        }
+        join.call(this, x.__lim); return to;
+      } catch (e) { return join.apply(this, arguments); }
+    };
+  } catch (e) {}
   // 23.12 (Антон, Safari на Маке: «музыки в главном меню нет»): длинные дорожки в Safari играет тег Audio, а его play() браузер
   // разрешает только внутри нажатия. Движок зовёт play() чуть позже нажатия, получает отказ и молча забывает дорожку. Поэтому:
   // 1) load() на теге, созданном во время нажатия, снимает с него запрет (движок в mousedown готовит себе запас таких тегов);
