@@ -100,6 +100,33 @@
 </div>
 <div id="turn"><div class="ph"></div>Поверни телефон горизонтально<small style="opacity:.6;font-weight:500">игра — в горизонтальном виде</small></div>
 <script>
+  // 02.01.2027, Антон: «да вырубим пока затмение». В выложенных сборках расписание зашито в код игры, поэтому гасим его здесь. Ответ сервера о мире
+  // (/v1/world) целиком сдвигается на дни назад, к 28, 29 и 30 декабря по кругу (с 11 января к 14–16 декабря; день каждый раз другой, иначе ёлка не даст новый огонь): «сейчас» и все сроки вместе, время суток то же. Врата, прорывы и счётчики
+  // идут как обычно, а неделя Затмения и субботний час не наступают. now отдаём строкой: остальные часы игры (подарок Пропуска) её не читают.
+  // Высших и захваченные базы убираем, напоминания о Затмении из плана браузера тоже. В новых сборках этот кусок не нужен: EclipseWeek.Enabled.
+  (function () {
+    var real = window.fetch; if (!real) return; var DAY = 864e5, MSK = 108e5, D0 = Date.UTC(2027, 0, 2) / DAY, D1 = Date.UTC(2027, 0, 11) / DAY;
+    function back(o, d) { for (var k in o) { var v = o[k]; if (typeof v === "number") { if (v > 1.6e12 && v < 2.2e12) o[k] = v - d; } else if (v && typeof v === "object") back(v, d); } }
+    window.fetch = function (u, o) {
+      var url = typeof u === "string" ? u : u && u.url || "";
+      if (/\/v1\/push\/plan$/.test(url) && o && typeof o.body === "string") try {
+        var b = JSON.parse(o.body); if (b && b.plan && b.plan.filter) { b.plan = b.plan.filter(function (x) { return !x || x.title !== "Час Затмения"; }); o = Object.assign({}, o, { body: JSON.stringify(b) }); }
+      } catch (e) {}
+      var p = real.call(this, u, o); if (!/\/v1\/world(\?|$)/.test(url)) return p;
+      return p.then(function (r) {
+        if (!r.ok) return r; var copy = r.clone();
+        return r.text().then(function (t) {
+          var j = JSON.parse(t); if (typeof j.now !== "number") return copy;
+          var q = Math.floor((j.now + MSK) / DAY); if (q < D0) return copy; back(j, (q - Date.UTC(2026, 11, q < D1 ? 28 : 14) / DAY - (q - D0) % 3) * DAY); j.now = String(j.now);
+          if (j.highs) j.highs = { on: false, from: 0, to: 0, list: [], bases: [] };
+          var n = new Response(JSON.stringify(j), { status: r.status, headers: { "content-type": "application/json; charset=utf-8" } });
+          try { Object.defineProperty(n, "url", { value: r.url }); } catch (e) {} return n;
+        }).catch(function () { return copy; });
+      });
+    };
+  })();
+</script>
+<script>
   // версия сборки в адресах файлов: новая выкладка не смешивается со старыми частями из кэша браузера
   // 21.12: версия — из ссылки (?v=12211346), она своя у каждой выкладки; раньше бралась дата сборки, и две выкладки за день
   // делили адреса кода — браузер подсовывал старый код к новым данным (у Антона остался старый знак «ты» на карте)
