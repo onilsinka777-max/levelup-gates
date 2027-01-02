@@ -100,38 +100,11 @@
 </div>
 <div id="turn"><div class="ph"></div>Поверни телефон горизонтально<small style="opacity:.6;font-weight:500">игра — в горизонтальном виде</small></div>
 <script>
-  // 02.01.2027, Антон: «да вырубим пока затмение». В выложенных сборках расписание зашито в код игры, поэтому гасим его здесь. Ответ сервера о мире
-  // (/v1/world) целиком сдвигается на дни назад, к 28, 29 и 30 декабря по кругу (с 11 января к 14–16 декабря; день каждый раз другой, иначе ёлка не даст новый огонь): «сейчас» и все сроки вместе, время суток то же. Врата, прорывы и счётчики
-  // идут как обычно, а неделя Затмения и субботний час не наступают. now отдаём строкой: остальные часы игры (подарок Пропуска) её не читают.
-  // Высших и захваченные базы убираем, напоминания о Затмении из плана браузера тоже. В новых сборках этот кусок не нужен: EclipseWeek.Enabled.
-  (function () {
-    var real = window.fetch; if (!real) return; var DAY = 864e5, MSK = 108e5, D0 = Date.UTC(2027, 0, 2) / DAY, D1 = Date.UTC(2027, 0, 11) / DAY;
-    function back(o, d) { for (var k in o) { var v = o[k]; if (typeof v === "number") { if (v > 1.6e12 && v < 2.2e12) o[k] = v - d; } else if (v && typeof v === "object") back(v, d); } }
-    window.fetch = function (u, o) {
-      var url = typeof u === "string" ? u : u && u.url || "";
-      if (/\/v1\/push\/plan$/.test(url) && o && typeof o.body === "string") try {
-        var b = JSON.parse(o.body); if (b && b.plan && b.plan.filter) { b.plan = b.plan.filter(function (x) { return !x || x.title !== "Час Затмения"; }); o = Object.assign({}, o, { body: JSON.stringify(b) }); }
-      } catch (e) {}
-      var p = real.call(this, u, o); if (!/\/v1\/world(\?|$)/.test(url)) return p;
-      return p.then(function (r) {
-        if (!r.ok) return r; var copy = r.clone();
-        return r.text().then(function (t) {
-          var j = JSON.parse(t); if (typeof j.now !== "number") return copy;
-          var q = Math.floor((j.now + MSK) / DAY); if (q < D0) return copy; back(j, (q - Date.UTC(2026, 11, q < D1 ? 28 : 14) / DAY - (q - D0) % 3) * DAY); j.now = String(j.now);
-          if (j.highs) j.highs = { on: false, from: 0, to: 0, list: [], bases: [] };
-          var n = new Response(JSON.stringify(j), { status: r.status, headers: { "content-type": "application/json; charset=utf-8" } });
-          try { Object.defineProperty(n, "url", { value: r.url }); } catch (e) {} return n;
-        }).catch(function () { return copy; });
-      });
-    };
-  })();
-</script>
-<script>
   // версия сборки в адресах файлов: новая выкладка не смешивается со старыми частями из кэша браузера
   // 21.12: версия — из ссылки (?v=12211346), она своя у каждой выкладки; раньше бралась дата сборки, и две выкладки за день
   // делили адреса кода — браузер подсовывал старый код к новым данным (у Антона остался старый знак «ты» на карте)
   var qv = /[?&]v=([^&#]+)/.exec(location.search);
-  var V = qv ? qv[1] : encodeURIComponent("2026.12.31");
+  var V = qv ? qv[1] : encodeURIComponent("2027.1.2");
   var canvas = document.getElementById("unity-canvas");
   var fill = document.getElementById("fill"), msg = document.getElementById("msg");
   // экран загрузки: рябь, огни, советы и честный счёт (сколько скачано, сколько осталось, пропала ли сеть)
@@ -192,7 +165,7 @@
     streamingAssetsUrl: "StreamingAssets",
     companyName: "LevelUp",
     productName: "LevelUp: Система",
-    productVersion: "2026.12.31",
+    productVersion: "2027.1.2",
     devicePixelRatio: dpr,
     showBanner: function (t, type) { if (type === "error") { msg.textContent = t; } }
   };
@@ -236,6 +209,23 @@
     W.prototype = C.prototype; W.__vrata = true;
     try { window[n] = W; } catch (e) {}
   });
+  // 2.01: в больших боях сумма звуков уходила за предел (пик до 2.0) и хрипела. Перед колонками стоит ограничитель:
+  // обычная громкость та же, срезаются только пики. Не вышло — звук идёт как раньше.
+  try {
+    var NP = window.AudioNode && AudioNode.prototype, join = NP && NP.connect;
+    if (join && window.AudioDestinationNode) NP.connect = function (to) {
+      if (!(to instanceof AudioDestinationNode) || this.__last || acs.indexOf(to.context) < 0) return join.apply(this, arguments);
+      try {
+        var x = to.context;
+        if (!x.__lim) {
+          var l = x.createDynamicsCompressor(), g = x.createGain();
+          l.threshold.value = -6; l.knee.value = 4; l.ratio.value = 20; l.attack.value = .002; l.release.value = .18; g.gain.value = .68;
+          join.call(l, g); g.__last = true; join.call(g, to); x.__lim = l;
+        }
+        join.call(this, x.__lim); return to;
+      } catch (e) { return join.apply(this, arguments); }
+    };
+  } catch (e) {}
   // 23.12 (Антон, Safari на Маке: «музыки в главном меню нет»): длинные дорожки в Safari играет тег Audio, а его play() браузер
   // разрешает только внутри нажатия. Движок зовёт play() чуть позже нажатия, получает отказ и молча забывает дорожку. Поэтому:
   // 1) load() на теге, созданном во время нажатия, снимает с него запрет (движок в mousedown готовит себе запас таких тегов);
@@ -270,7 +260,7 @@
   // полно — просто качаем, как раньше.
   // 31.12 (Антон: «очень долго грузится новая версия»): куски b.<отпечаток>.bin (tools/web_bits.py) зовутся по содержимому. Хранилище у них одно
   // на пробную и обычную ссылки, и новая сборка качает только изменившиеся куски, а не все 600 МБ.
-  var box = null, bits = false;
+  var box = null, bits = false, spare = [];   // spare — куски отдельных докачек этой сборки: скачанное при уборке не трогаем
   function isBit(name) { return name.slice(0, 2) === "b."; }
   function openBox(list) {
     bits = list.every(isBit);
@@ -278,7 +268,7 @@
     if (bits) caches.delete("levelup-parts:" + location.pathname).catch(function () {});   // части прежнего вида больше не нужны, это 600 МБ
     return caches.open(bits ? "levelup-bits" : "levelup-parts:" + location.pathname).then(function (c) {
       return c.keys().then(function (ks) {   // прошлые сборки — убрать до закачки новой: по 350 МБ каждая
-        return Promise.all(ks.map(function (q) { if (!list.some(function (n) { return q.url === partUrl(n); })) return c.delete(q); }));
+        return Promise.all(ks.map(function (q) { if (!list.concat(spare).some(function (n) { return q.url === partUrl(n); })) return c.delete(q); }));
       }).then(function () { box = c; });
     }).catch(function () { box = null; });
   }
@@ -346,26 +336,120 @@
   })();
   function never() { return new Promise(function () {}); }   // страница уже уходит на новый адрес
   // куски лежат в gzip: распаковывает сам браузер, по два разом; в старом Safari (до 16.4) — маленький распаковщик inflate.js
-  function plain(b) {
-    if (!(b instanceof Blob)) b = new Blob([b]);
-    if (window.DecompressionStream) return new Response(b.stream().pipeThrough(new DecompressionStream("gzip"))).blob();
-    return Promise.all([b.arrayBuffer(), inflater()]).then(function (a) { return new Blob([window.fflate.gunzipSync(new Uint8Array(a[0]))]); });
-  }
   var inf = null;
   function inflater() {
     return inf || (inf = new Promise(function (ok, no) { var t = document.createElement("script"); t.src = "Build/inflate.js"; t.onload = ok; t.onerror = function () { no(new Error("распаковщик")); }; document.head.appendChild(t); }));
   }
-  function unpack(got) {
-    var i = 0; boot.stage(.9, "Распаковываю");
-    function go() { if (i >= got.length) return Promise.resolve(); var k = i++; return plain(got[k]).then(function (b) { got[k] = b; }).then(go); }
-    return Promise.all([go(), go()]);
+  // 2.01 (подписчики, айфон: «Не запустилось: … t.subarray», полоса встала на 90 %): раньше все куски распаковывались и склеивались в один файл на
+  // 400 МБ, а движок читал его по ссылке blob:. Safari такое чтение иногда обрывает, движок получал пустоту. Теперь движок берёт куски прямо из рук
+  // страницы, по одному: распаковали, отдали, забыли. Кусок не прочитался — качаем его заново.
+  var DATA = "levelup.data";
+  function bytesOf(b) {
+    if (!bits) return b.arrayBuffer();
+    if (window.DecompressionStream) return new Response(b.stream().pipeThrough(new DecompressionStream("gzip"))).arrayBuffer();
+    return Promise.all([b.arrayBuffer(), inflater()]).then(function (a) { return window.fflate.gunzipSync(new Uint8Array(a[0])); });
   }
+  // сколько кусок займёт распакованным: последние четыре байта gzip
+  function fullSize(b) { return bits ? b.slice(-4).arrayBuffer().then(function (a) { return new DataView(a).getUint32(0, true); }) : Promise.resolve(b.size); }
+  function feed(got, again) {
+    function read(i, tries) {
+      return bytesOf(got[i]).then(function (a) { var u = a instanceof Uint8Array ? a : new Uint8Array(a); if (u.length !== sizes[i]) throw new Error("кусок " + i + " короче, чем нужно"); return u; }).catch(function (e) {
+        if (tries >= 3) { window.__dataError = e; throw e; }
+        return again(i).then(function () { return fullSize(got[i]); }).then(function (n) { sizes[i] = n; return read(i, tries + 1); });
+      });
+    }
+    var sizes, total = 0, k = 0;
+    return Promise.all(got.map(function (b, i) { return fullSize(b).catch(function () { return again(i).then(function () { return fullSize(got[i]); }); }); })).then(function (l) {
+      sizes = l; l.forEach(function (n) { total += n; });
+      var net = window.fetch;
+      window.fetch = function (url) {
+        if (String(url && url.url || url).slice(-DATA.length) !== DATA) return net.apply(window, arguments);
+        window.fetch = net;
+        return Promise.resolve({ ok: true, status: 200, url: DATA, headers: { get: function (n) { return n.toLowerCase() === "content-length" ? String(total) : null; } },
+          body: { getReader: function () { return { read: function () {
+            if (k >= got.length) return Promise.resolve({ done: true, value: undefined });
+            var i = k++; return read(i, 0).then(function (u) { got[i] = null; return { done: false, value: u }; });
+          } }; } } });
+      };
+      return DATA;
+    });
+  }
+  // 2.01 (Антон: «основная загрузка без мира высших теней, докачают отдельно»): части игры из parts.json, "packs". Игра просит их через
+  // VrataPack.jslib, когда игрок туда идёт. Куски те же b.<отпечаток>.bin и лежат в том же хранилище: обрыв или «Позже» ничего не теряют,
+  // второй раз не качаем. Готовое отдаём игре одним blob:. Состояния: 0 не спрашивали, 1 смотрю, 2 известно, 3 качаю, 4 готово, 5 не вышло.
+  var packs = {};
+  function setPacks(P) {
+    var phone = /iPhone|iPad|iPod|Android/i.test(navigator.userAgent);
+    Object.keys(P).forEach(function (id) {
+      var p = phone && P[id].lite || P[id]; if (!p.parts || !p.parts.every(isBit)) return;
+      packs[id] = { parts: p.parts, sizes: p.sizes || [], total: p.total || 0, got: new Array(p.parts.length), now: p.parts.map(function () { return 0; }), s: 0, url: null, stop: false, run: null }; spare = spare.concat(p.parts);
+    });
+  }
+  window.LevelupPack = (function () {
+    function have(p) { var n = 0; p.now.forEach(function (x) { n += x; }); return n; }
+    function look(p) { return Promise.all(p.parts.map(function (name, i) { return p.got[i] ? null : stored(name).then(function (b) { if (b) { p.got[i] = b; p.now[i] = b.size; } }); })); }
+    function pull(p, i, tries) {
+      var name = p.parts[i]; p.now[i] = 0;
+      function far() { return Far.whole(name, true, function (n) { p.now[i] = n; }); }
+      function own() {
+        var ctl = window.AbortController ? new AbortController() : null, timer = 0;
+        function live(x) { return new Promise(function (ok, no) { timer = setTimeout(function () { if (ctl) ctl.abort(); no(new Error("долго нет ответа")); }, 20000); x.then(function (v) { clearTimeout(timer); ok(v); }, function (e) { clearTimeout(timer); no(e); }); }); }
+        return live(fetch("Build/" + name, ctl ? { signal: ctl.signal } : undefined)).then(function (r) {
+          if (!r.ok) throw new Error(name + ": " + r.status);
+          var rd = r.body && r.body.getReader ? r.body.getReader() : null, l = []; if (!rd) return r.blob();
+          return (function pump() { return live(rd.read()).then(function (x) { if (x.done) return new Blob(l); l.push(x.value); p.now[i] += x.value.length; return pump(); }); })();
+        });
+      }
+      var there = Far.up() && (Far.first() ? tries % 2 === 0 : tries % 2 === 1);
+      return (there ? far() : own()).then(function (b) {
+        if (p.sizes[i] && b.size !== p.sizes[i]) throw new Error(name + ": пришло не всё");
+        p.got[i] = b; p.now[i] = b.size; store(name, b);
+      }).catch(function (e) {
+        p.now[i] = 0; if (p.stop || tries >= 6) throw e;
+        return new Promise(function (ok) { setTimeout(ok, there ? 0 : 1000 * Math.pow(2, Math.min(3, tries))); }).then(function () { return pull(p, i, tries + 1); });
+      });
+    }
+    function work(p) {
+      var next = 0, bad = null;
+      function lane() { while (next < p.parts.length && p.got[next]) next++; if (bad || p.stop || next >= p.parts.length) return Promise.resolve(); var i = next++; return pull(p, i, 0).then(lane, function (e) { bad = bad || e; }); }
+      return look(p).then(function () { return Far.ready; }).then(function () { return Promise.all([lane(), lane(), lane(), lane()]); }).then(function () { if (bad) throw bad; if (p.parts.some(function (n, i) { return !p.got[i]; })) return false; return glue(p); });
+    }
+    // по одному куску: распаковали, дальше; сжатый больше не держим, он в хранилище
+    function glue(p) {
+      var out = [];
+      return p.parts.reduce(function (q, name, i) {
+        return q.then(function () { return bytesOf(p.got[i]); }).then(function (a) { out.push(new Blob([a])); }, function (e) { p.got[i] = null; p.now[i] = 0; if (box) box.delete(partUrl(name)).catch(function () {}); throw e; });
+      }, Promise.resolve()).then(function () { p.url = URL.createObjectURL(new Blob(out)); p.got = new Array(p.parts.length); return true; });
+    }
+    function again(p, id) { var a = p.again && !p.stop; p.again = false; if (a) act(id, "start"); return a; }   // пока докачивался начатый кусок, игрок передумал и снова нажал «Скачать»
+    function free(p) { if (p.url) URL.revokeObjectURL(p.url); p.url = null; p.s = 0; }
+    function act(id, what) {
+      var p = packs[id]; if (!p) return;
+      if (what === "stop") { p.stop = true; if (p.s === 3) p.s = 2; return; }
+      if (what === "free") { free(p); return; }
+      if (what === "reset") { free(p); p.s = 5; p.got = new Array(p.parts.length); p.now = p.now.map(function () { return 0; }); if (box) p.parts.forEach(function (n) { box.delete(partUrl(n)).catch(function () {}); }); return; }
+      if (p.url) { p.s = 4; return; }
+      if (what === "check") {
+        if (p.run) { if (p.s !== 3) p.s = p.stop ? 2 : 3; return; }
+        p.s = 1; p.run = look(p).then(function () { if (p.got.every(Boolean) && p.parts.length === p.got.filter(Boolean).length) return glue(p); return false; }).then(function (ok) { p.run = null; if (ok) { p.again = false; p.s = 4; } else if (!again(p, id)) p.s = 2; }, function () { p.run = null; if (!again(p, id)) p.s = 2; }); return;
+      }
+      if (what === "start") {
+        p.stop = false; p.s = 3; if (p.run) { p.again = true; return; }
+        p.run = work(p).then(function (ok) { p.run = null; if (ok) p.s = 4; else if (!again(p, id)) p.s = 2; }, function (e) { p.run = null; if (again(p, id)) return; console.warn("[pack] " + id + ": " + e.message); p.s = p.stop ? 2 : 5; });
+      }
+    }
+    return { act: act, state: function (id) { var p = packs[id]; return p ? { s: p.s, n: have(p), total: p.total, url: p.url } : { s: 5, n: 0, total: 0, url: null }; } };
+  })();
   function loadParts() {
-    return fetch("Build/parts.json?v=" + V, { cache: "no-cache" }).then(function (r) { return r.ok ? r.json() : null; }).catch(function () { return null; }).then(function (j) {
+    // 2.01: в пробе живут рядом две последние сборки: список для номера из ссылки лежит отдельно (parts.НОМЕР.json), прежняя ссылка открывает прежнюю игру
+    var own = /\/upd\/play-next\//.test(location.pathname) && /^\d+$/.test(V), pinned = false;
+    function list0(name) { return fetch("Build/" + name + "?v=" + V, { cache: "no-cache" }).then(function (r) { return r.ok ? r.json() : null; }).catch(function () { return null; }); }
+    return (own ? list0("parts." + V + ".json").then(function (j) { pinned = !!j; return j || list0("parts.json"); }) : list0("parts.json")).then(function (j) {
       // 24.12: код берём под именем этой же выкладки — в первые минуты после обновления браузер мог смешать старый код с новыми данными
-      if (j && j.code && j.framework) { config.codeUrl = "Build/" + j.code; config.frameworkUrl = "Build/" + j.framework; used = j.framework; }
+      if (j && j.code && j.framework) { config.codeUrl = "Build/" + j.code; config.frameworkUrl = "Build/" + j.framework; used = pinned ? "" : j.framework; }
       // 29.12: телефону — облегчённый набор (tools/web_lite.py): без крупного слоя текстур, который он и так не рисует; без «lite» всё как раньше
       if (j && j.lite && j.lite.parts && j.lite.parts.length && /iPhone|iPad|iPod|Android/i.test(navigator.userAgent)) { j.parts = j.lite.parts; j.total = j.lite.total; }
+      if (j && j.packs) setPacks(j.packs);
       var list = j && (j.parts || j);
       if (!list || !list.length) return null;
       var got = new Array(list.length), sizes = new Array(list.length).fill(0), total = (j && j.total) || 0;
@@ -401,7 +485,7 @@
       return openBox(list).then(function () { return Far.ready; }).then(function () {
         var lanes = []; for (var k = 0; k < Math.min(bits ? 6 : 3, list.length); k++) lanes.push(lane());
         return Promise.all(lanes);
-      }).then(function () { if (bits) return unpack(got); }).then(function () { var u = URL.createObjectURL(new Blob(got)); got = null; return u; });   // 16.12: части больше не держим
+      }).then(function () { return feed(got, function (i) { var name = list[i]; return (box ? box.delete(partUrl(name)).catch(function () {}) : Promise.resolve()).then(function () { return load(name, i, 0); }); }); });
     });
   }
   var s = document.createElement("script");
@@ -412,7 +496,7 @@
   var base = 0;   // доля полосы, занятая закачкой частей; частей нет — всю полосу ведёт сам движок
   function go() {
     return createUnityInstance(canvas, config, function (p) { boot.stage(base + p * (1 - base), p >= .9 ? "Последний шаг: пробуждаю Систему" : ""); })
-      .then(function (u) { game = u; try { sessionStorage.removeItem("levelup-moved"); } catch (e) {} if (String(config.dataUrl).indexOf("blob:") === 0) { try { URL.revokeObjectURL(config.dataUrl); } catch (e) {} config.dataUrl = null; }   // 16.12: 300 МБ данных — отпускаем, на айфоне память в обрез
+      .then(function (u) { game = u; try { sessionStorage.removeItem("levelup-moved"); } catch (e) {} 
         var b = document.getElementById("boot");
         function enter() { b.classList.add("out"); b.style.transition = "opacity .5s"; b.style.opacity = 0; b.style.pointerEvents = "none"; setTimeout(function () { b.remove(); }, 600); }
         // 23.12: пока игрок ничего не нажал, браузер держит звук — просим одно нажатие, и меню открывается сразу с музыкой
@@ -422,7 +506,7 @@
         var done = false;
         function tap() { if (done) return; done = true; b.removeEventListener("click", tap); document.removeEventListener("keyup", tap); enter(); }
         b.addEventListener("click", tap); document.addEventListener("keyup", tap); })
-      .catch(function (e) { return moved().then(function (went) { if (!went) boot.fail("Не запустилось: " + e); }); });
+      .catch(function (e) { return moved().then(function (went) { if (!went) boot.fail(window.__dataError || /subarray|memory|allocat|Invalid array/i.test(String(e)) ? "Не хватило памяти: закрой другие вкладки и приложения и открой игру снова" : "Не запустилось: " + e); }); });
   }
   // 29.12: поле ввода движка (на телефоне: контейнер с input или textarea и кнопкой «OK») одеваем в класс sysin, стили выше.
   // Сам движок и вставка из буфера не тронуты: он по-прежнему читает value этого поля и закрывает его по «OK», Enter или потере фокуса.
