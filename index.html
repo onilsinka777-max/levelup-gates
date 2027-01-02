@@ -32073,7 +32073,7 @@ async function storySide(){ if(!P.onboarded||anyBlocking()||(typeof TUT!=="undef
 /* ================= THE GAME SERVER ADDRESS =================
    21.10: the district Shadow (the online version of the weekly Shadow: hunters of a ~5 km district beat one Shadow) is removed with the weekly Shadow
    (Anton: «пустышка»). What stays here: the server address (?api= or config.json) that cloud.js, the squad, the raids and the live world use. */
-let API=((new URLSearchParams(location.search)).get("api")||"").replace(/\/$/,"");
+let API=((/^(localhost|127\.0\.0\.1|\[::1\])$/.test(location.hostname)&&(new URLSearchParams(location.search)).get("api"))||"").replace(/\/$/,"");
 /* the server address can also live in config.json next to index.html — change it without rebuilding */
 const apiReady=(async()=>{ if(API) return API; try{ const r=await fetch("config.json",{cache:"no-store"}); if(r.ok){ const j=await r.json(); if(j&&typeof j==="object") CFG=j; if(j&&j.api) API=String(j.api).replace(/\/$/,""); } }catch(e){} return API; })();
 async function api(path,body){ if(!API) throw new Error("offline"); const ctl=new AbortController(); const to=setTimeout(()=>ctl.abort(),8000);
