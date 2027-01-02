@@ -260,7 +260,7 @@
   // полно — просто качаем, как раньше.
   // 31.12 (Антон: «очень долго грузится новая версия»): куски b.<отпечаток>.bin (tools/web_bits.py) зовутся по содержимому. Хранилище у них одно
   // на пробную и обычную ссылки, и новая сборка качает только изменившиеся куски, а не все 600 МБ.
-  var box = null, bits = false;
+  var box = null, bits = false, spare = [];   // spare — куски отдельных докачек этой сборки: скачанное при уборке не трогаем
   function isBit(name) { return name.slice(0, 2) === "b."; }
   function openBox(list) {
     bits = list.every(isBit);
@@ -268,7 +268,7 @@
     if (bits) caches.delete("levelup-parts:" + location.pathname).catch(function () {});   // части прежнего вида больше не нужны, это 600 МБ
     return caches.open(bits ? "levelup-bits" : "levelup-parts:" + location.pathname).then(function (c) {
       return c.keys().then(function (ks) {   // прошлые сборки — убрать до закачки новой: по 350 МБ каждая
-        return Promise.all(ks.map(function (q) { if (!list.some(function (n) { return q.url === partUrl(n); })) return c.delete(q); }));
+        return Promise.all(ks.map(function (q) { if (!list.concat(spare).some(function (n) { return q.url === partUrl(n); })) return c.delete(q); }));
       }).then(function () { box = c; });
     }).catch(function () { box = null; });
   }
@@ -374,6 +374,72 @@
       return DATA;
     });
   }
+  // 2.01 (Антон: «основная загрузка без мира высших теней, докачают отдельно»): части игры из parts.json, "packs". Игра просит их через
+  // VrataPack.jslib, когда игрок туда идёт. Куски те же b.<отпечаток>.bin и лежат в том же хранилище: обрыв или «Позже» ничего не теряют,
+  // второй раз не качаем. Готовое отдаём игре одним blob:. Состояния: 0 не спрашивали, 1 смотрю, 2 известно, 3 качаю, 4 готово, 5 не вышло.
+  var packs = {};
+  function setPacks(P) {
+    var phone = /iPhone|iPad|iPod|Android/i.test(navigator.userAgent);
+    Object.keys(P).forEach(function (id) {
+      var p = phone && P[id].lite || P[id]; if (!p.parts || !p.parts.every(isBit)) return;
+      packs[id] = { parts: p.parts, sizes: p.sizes || [], total: p.total || 0, got: new Array(p.parts.length), now: p.parts.map(function () { return 0; }), s: 0, url: null, stop: false, run: null }; spare = spare.concat(p.parts);
+    });
+  }
+  window.LevelupPack = (function () {
+    function have(p) { var n = 0; p.now.forEach(function (x) { n += x; }); return n; }
+    function look(p) { return Promise.all(p.parts.map(function (name, i) { return p.got[i] ? null : stored(name).then(function (b) { if (b) { p.got[i] = b; p.now[i] = b.size; } }); })); }
+    function pull(p, i, tries) {
+      var name = p.parts[i]; p.now[i] = 0;
+      function far() { return Far.whole(name, true, function (n) { p.now[i] = n; }); }
+      function own() {
+        var ctl = window.AbortController ? new AbortController() : null, timer = 0;
+        function live(x) { return new Promise(function (ok, no) { timer = setTimeout(function () { if (ctl) ctl.abort(); no(new Error("долго нет ответа")); }, 20000); x.then(function (v) { clearTimeout(timer); ok(v); }, function (e) { clearTimeout(timer); no(e); }); }); }
+        return live(fetch("Build/" + name, ctl ? { signal: ctl.signal } : undefined)).then(function (r) {
+          if (!r.ok) throw new Error(name + ": " + r.status);
+          var rd = r.body && r.body.getReader ? r.body.getReader() : null, l = []; if (!rd) return r.blob();
+          return (function pump() { return live(rd.read()).then(function (x) { if (x.done) return new Blob(l); l.push(x.value); p.now[i] += x.value.length; return pump(); }); })();
+        });
+      }
+      var there = Far.up() && (Far.first() ? tries % 2 === 0 : tries % 2 === 1);
+      return (there ? far() : own()).then(function (b) {
+        if (p.sizes[i] && b.size !== p.sizes[i]) throw new Error(name + ": пришло не всё");
+        p.got[i] = b; p.now[i] = b.size; store(name, b);
+      }).catch(function (e) {
+        p.now[i] = 0; if (p.stop || tries >= 6) throw e;
+        return new Promise(function (ok) { setTimeout(ok, there ? 0 : 1000 * Math.pow(2, Math.min(3, tries))); }).then(function () { return pull(p, i, tries + 1); });
+      });
+    }
+    function work(p) {
+      var next = 0, bad = null;
+      function lane() { while (next < p.parts.length && p.got[next]) next++; if (bad || p.stop || next >= p.parts.length) return Promise.resolve(); var i = next++; return pull(p, i, 0).then(lane, function (e) { bad = bad || e; }); }
+      return look(p).then(function () { return Far.ready; }).then(function () { return Promise.all([lane(), lane(), lane(), lane()]); }).then(function () { if (bad) throw bad; if (p.parts.some(function (n, i) { return !p.got[i]; })) return false; return glue(p); });
+    }
+    // по одному куску: распаковали, дальше; сжатый больше не держим, он в хранилище
+    function glue(p) {
+      var out = [];
+      return p.parts.reduce(function (q, name, i) {
+        return q.then(function () { return bytesOf(p.got[i]); }).then(function (a) { out.push(new Blob([a])); }, function (e) { p.got[i] = null; p.now[i] = 0; if (box) box.delete(partUrl(name)).catch(function () {}); throw e; });
+      }, Promise.resolve()).then(function () { p.url = URL.createObjectURL(new Blob(out)); p.got = new Array(p.parts.length); return true; });
+    }
+    function again(p, id) { var a = p.again && !p.stop; p.again = false; if (a) act(id, "start"); return a; }   // пока докачивался начатый кусок, игрок передумал и снова нажал «Скачать»
+    function free(p) { if (p.url) URL.revokeObjectURL(p.url); p.url = null; p.s = 0; }
+    function act(id, what) {
+      var p = packs[id]; if (!p) return;
+      if (what === "stop") { p.stop = true; if (p.s === 3) p.s = 2; return; }
+      if (what === "free") { free(p); return; }
+      if (what === "reset") { free(p); p.s = 5; p.got = new Array(p.parts.length); p.now = p.now.map(function () { return 0; }); if (box) p.parts.forEach(function (n) { box.delete(partUrl(n)).catch(function () {}); }); return; }
+      if (p.url) { p.s = 4; return; }
+      if (what === "check") {
+        if (p.run) { if (p.s !== 3) p.s = p.stop ? 2 : 3; return; }
+        p.s = 1; p.run = look(p).then(function () { if (p.got.every(Boolean) && p.parts.length === p.got.filter(Boolean).length) return glue(p); return false; }).then(function (ok) { p.run = null; if (ok) { p.again = false; p.s = 4; } else if (!again(p, id)) p.s = 2; }, function () { p.run = null; if (!again(p, id)) p.s = 2; }); return;
+      }
+      if (what === "start") {
+        p.stop = false; p.s = 3; if (p.run) { p.again = true; return; }
+        p.run = work(p).then(function (ok) { p.run = null; if (ok) p.s = 4; else if (!again(p, id)) p.s = 2; }, function (e) { p.run = null; if (again(p, id)) return; console.warn("[pack] " + id + ": " + e.message); p.s = p.stop ? 2 : 5; });
+      }
+    }
+    return { act: act, state: function (id) { var p = packs[id]; return p ? { s: p.s, n: have(p), total: p.total, url: p.url } : { s: 5, n: 0, total: 0, url: null }; } };
+  })();
   function loadParts() {
     // 2.01: в пробе живут рядом две последние сборки: список для номера из ссылки лежит отдельно (parts.НОМЕР.json), прежняя ссылка открывает прежнюю игру
     var own = /\/upd\/play-next\//.test(location.pathname) && /^\d+$/.test(V), pinned = false;
@@ -383,6 +449,7 @@
       if (j && j.code && j.framework) { config.codeUrl = "Build/" + j.code; config.frameworkUrl = "Build/" + j.framework; used = pinned ? "" : j.framework; }
       // 29.12: телефону — облегчённый набор (tools/web_lite.py): без крупного слоя текстур, который он и так не рисует; без «lite» всё как раньше
       if (j && j.lite && j.lite.parts && j.lite.parts.length && /iPhone|iPad|iPod|Android/i.test(navigator.userAgent)) { j.parts = j.lite.parts; j.total = j.lite.total; }
+      if (j && j.packs) setPacks(j.packs);
       var list = j && (j.parts || j);
       if (!list || !list.length) return null;
       var got = new Array(list.length), sizes = new Array(list.length).fill(0), total = (j && j.total) || 0;
