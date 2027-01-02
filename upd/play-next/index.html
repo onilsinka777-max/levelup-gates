@@ -290,6 +290,50 @@
       return true;
     });
   }
+  // 01.01 (перед рекламой: GitHub Pages рассчитан на 100 ГБ в месяц): тяжёлые файлы можно брать из второго места. Где оно, сказано в mirror.json
+  // в корне сайта: {"url":"https://…/files/"} — сначала оттуда; ещё "reserve":true — только когда GitHub не отдал. Файла нет или url пуст — всё как
+  // раньше, это и есть выключатель. "next" — адрес только для пробной ссылки. Второе место молчит, врёт или обрывает: файл берём с GitHub,
+  // после трёх таких файлов больше туда не ходим. Сама страница, сохранения и хранилище levelup-bits остаются на прежнем адресе.
+  var Far = (function () {
+    var url = "", reserve = false, bad = 0, fetch0 = window.fetch.bind(window), root = location.pathname.replace(/(upd\/)?play[^\/]*\/[^\/]*$/, "");
+    function wait(p, ms) { return new Promise(function (ok, no) { var t = setTimeout(function () { no(new Error("долго нет ответа")); }, ms); p.then(function (v) { clearTimeout(t); ok(v); }, function (e) { clearTimeout(t); no(e); }); }); }
+    function fail() { bad++; }
+    var ready = wait(fetch0(root + "mirror.json", { cache: "no-cache" }).then(function (r) { return r.ok ? r.json() : null; }), 4000).then(function (j) {
+      var u = j && ((/\/play-next\//.test(location.pathname) && j.next) || j.url);
+      if (typeof u === "string" && /^https:\/\/[^\s?#]+\/$/.test(u)) { url = u; reserve = !!j.reserve; }
+    }).catch(function () {});
+    // весь файл разом: молчит 12 секунд — бросаем; лишнее, короткое или не gzip (страница-заглушка) — тоже
+    function whole(name, gz, step) {
+      var ctl = window.AbortController ? new AbortController() : null;
+      function live(p) { return wait(p, 12000); }
+      return live(fetch0(url + name, { credentials: "omit", signal: ctl ? ctl.signal : undefined })).then(function (r) {
+        if (!r.ok) throw new Error(name + ": " + r.status);
+        var want = r.headers.get("Content-Encoding") ? 0 : +r.headers.get("Content-Length") || 0, rd = r.body && r.body.getReader ? r.body.getReader() : null, got = [], n = 0;
+        function done(b) {
+          if (!b.size || (want && b.size !== want)) throw new Error(name + ": пришло не всё");
+          if (!gz) { if (/html|json|xml/.test(r.headers.get("Content-Type") || "")) throw new Error(name + ": не тот файл"); return b; }
+          return new Response(b.slice(0, 2)).arrayBuffer().then(function (h) { h = new Uint8Array(h); if (h[0] !== 31 || h[1] !== 139) throw new Error(name + ": не тот файл"); return b; });
+        }
+        if (!rd) return wait(r.blob(), 120000).then(done);
+        return (function pump() { return live(rd.read()).then(function (x) { if (x.done) return done(new Blob(got)); got.push(x.value); n += x.value.length; if (step) step(n); return pump(); }); })();
+      }).catch(function (e) { if (ctl) try { ctl.abort(); } catch (x) {} fail(); throw e; });
+    }
+    function up() { return !!url && bad < 3; }
+    // код и музыку движок просит сам, обычным fetch: подставляем второе место и здесь
+    window.fetch = function (u, o) {
+      var m = typeof u === "string" && (!o || !o.method || o.method === "GET") && (/(?:^|\/)Build\/(WebGL\.v[^\/?]+\.unityweb)$/.exec(u) || /\/StreamingAssets\/(m\/[^\/?]+\.mp3)$/.exec(u));
+      if (!m) return fetch0(u, o);
+      var gz = m[1].slice(0, 2) !== "m/";
+      function far() { return whole(m[1], gz).then(function (b) { return new Response(b, { headers: { "Content-Type": gz ? "application/octet-stream" : "audio/mpeg", "Content-Length": b.size } }); }); }
+      function own() { return fetch0(u, o); }
+      return ready.then(function () {
+        if (!up()) return own();
+        if (!reserve) return far().catch(own);
+        return own().then(function (r) { return r.ok ? r : far().catch(function () { return r; }); }, function (e) { return far().catch(function () { throw e; }); });
+      });
+    };
+    return { ready: ready, up: up, first: function () { return up() && !reserve; }, whole: whole };
+  })();
   function never() { return new Promise(function () {}); }   // страница уже уходит на новый адрес
   // куски лежат в gzip: распаковывает сам браузер, по два разом; в старом Safari (до 16.4) — маленький распаковщик inflate.js
   var inf = null;
@@ -348,8 +392,11 @@
       function one(name, i, tries) {
         return stored(name).then(function (b) { if (!b) return load(name, i, tries); got[i] = b; sizes[i] = b.size; prog(); });
       }
-      function load(name, i, tries) {
+      function load(name, i, tries, skip) {
         sizes[i] = 0; prog();
+        // второе место: в чётный заход, если оно главное, и в нечётный, если запасное; не вышло — сразу берём этот же кусок с GitHub
+        if (isBit(name) && !skip && Far.up() && (Far.first() ? tries % 2 === 0 : tries % 2 === 1))
+          return Far.whole(name, true, function (n) { sizes[i] = n; prog(); }).then(function (b) { got[i] = b; sizes[i] = b.size; prog(); store(name, b); }, function () { return load(name, i, tries, true); });
         return fetch("Build/" + name + (isBit(name) ? "" : "?v=" + V)).then(function (r) {
           if (!r.ok) { var er = new Error("часть " + name + ": " + r.status); er.gone = r.status === 404; throw er; }
           var want = r.headers.get("Content-Encoding") ? 0 : +r.headers.get("Content-Length") || 0;
@@ -368,7 +415,7 @@
       }
       var next = 0;
       function lane() { if (next >= list.length) return Promise.resolve(); var i = next++; return one(list[i], i, 0).then(lane); }
-      return openBox(list).then(function () {
+      return openBox(list).then(function () { return Far.ready; }).then(function () {
         var lanes = []; for (var k = 0; k < Math.min(bits ? 6 : 3, list.length); k++) lanes.push(lane());
         return Promise.all(lanes);
       }).then(function () { return feed(got, function (i) { var name = list[i]; return (box ? box.delete(partUrl(name)).catch(function () {}) : Promise.resolve()).then(function () { return load(name, i, 0); }); }); });
