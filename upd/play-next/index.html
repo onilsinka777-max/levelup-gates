@@ -292,19 +292,43 @@
   }
   function never() { return new Promise(function () {}); }   // страница уже уходит на новый адрес
   // куски лежат в gzip: распаковывает сам браузер, по два разом; в старом Safari (до 16.4) — маленький распаковщик inflate.js
-  function plain(b) {
-    if (!(b instanceof Blob)) b = new Blob([b]);
-    if (window.DecompressionStream) return new Response(b.stream().pipeThrough(new DecompressionStream("gzip"))).blob();
-    return Promise.all([b.arrayBuffer(), inflater()]).then(function (a) { return new Blob([window.fflate.gunzipSync(new Uint8Array(a[0]))]); });
-  }
   var inf = null;
   function inflater() {
     return inf || (inf = new Promise(function (ok, no) { var t = document.createElement("script"); t.src = "Build/inflate.js"; t.onload = ok; t.onerror = function () { no(new Error("распаковщик")); }; document.head.appendChild(t); }));
   }
-  function unpack(got) {
-    var i = 0; boot.stage(.9, "Распаковываю");
-    function go() { if (i >= got.length) return Promise.resolve(); var k = i++; return plain(got[k]).then(function (b) { got[k] = b; }).then(go); }
-    return Promise.all([go(), go()]);
+  // 2.01 (подписчики, айфон: «Не запустилось: … t.subarray», полоса встала на 90 %): раньше все куски распаковывались и склеивались в один файл на
+  // 400 МБ, а движок читал его по ссылке blob:. Safari такое чтение иногда обрывает, движок получал пустоту. Теперь движок берёт куски прямо из рук
+  // страницы, по одному: распаковали, отдали, забыли. Кусок не прочитался — качаем его заново.
+  var DATA = "levelup.data";
+  function bytesOf(b) {
+    if (!bits) return b.arrayBuffer();
+    if (window.DecompressionStream) return new Response(b.stream().pipeThrough(new DecompressionStream("gzip"))).arrayBuffer();
+    return Promise.all([b.arrayBuffer(), inflater()]).then(function (a) { return window.fflate.gunzipSync(new Uint8Array(a[0])); });
+  }
+  // сколько кусок займёт распакованным: последние четыре байта gzip
+  function fullSize(b) { return bits ? b.slice(-4).arrayBuffer().then(function (a) { return new DataView(a).getUint32(0, true); }) : Promise.resolve(b.size); }
+  function feed(got, again) {
+    function read(i, tries) {
+      return bytesOf(got[i]).then(function (a) { var u = a instanceof Uint8Array ? a : new Uint8Array(a); if (u.length !== sizes[i]) throw new Error("кусок " + i + " короче, чем нужно"); return u; }).catch(function (e) {
+        if (tries >= 3) { window.__dataError = e; throw e; }
+        return again(i).then(function () { return fullSize(got[i]); }).then(function (n) { sizes[i] = n; return read(i, tries + 1); });
+      });
+    }
+    var sizes, total = 0, k = 0;
+    return Promise.all(got.map(function (b, i) { return fullSize(b).catch(function () { return again(i).then(function () { return fullSize(got[i]); }); }); })).then(function (l) {
+      sizes = l; l.forEach(function (n) { total += n; });
+      var net = window.fetch;
+      window.fetch = function (url) {
+        if (String(url && url.url || url).slice(-DATA.length) !== DATA) return net.apply(window, arguments);
+        window.fetch = net;
+        return Promise.resolve({ ok: true, status: 200, url: DATA, headers: { get: function (n) { return n.toLowerCase() === "content-length" ? String(total) : null; } },
+          body: { getReader: function () { return { read: function () {
+            if (k >= got.length) return Promise.resolve({ done: true, value: undefined });
+            var i = k++; return read(i, 0).then(function (u) { got[i] = null; return { done: false, value: u }; });
+          } }; } } });
+      };
+      return DATA;
+    });
   }
   function loadParts() {
     // 2.01: в пробе живут рядом две последние сборки: список для номера из ссылки лежит отдельно (parts.НОМЕР.json), прежняя ссылка открывает прежнюю игру
@@ -347,7 +371,7 @@
       return openBox(list).then(function () {
         var lanes = []; for (var k = 0; k < Math.min(bits ? 6 : 3, list.length); k++) lanes.push(lane());
         return Promise.all(lanes);
-      }).then(function () { if (bits) return unpack(got); }).then(function () { var u = URL.createObjectURL(new Blob(got)); got = null; return u; });   // 16.12: части больше не держим
+      }).then(function () { return feed(got, function (i) { var name = list[i]; return (box ? box.delete(partUrl(name)).catch(function () {}) : Promise.resolve()).then(function () { return load(name, i, 0); }); }); });
     });
   }
   var s = document.createElement("script");
@@ -358,7 +382,7 @@
   var base = 0;   // доля полосы, занятая закачкой частей; частей нет — всю полосу ведёт сам движок
   function go() {
     return createUnityInstance(canvas, config, function (p) { boot.stage(base + p * (1 - base), p >= .9 ? "Последний шаг: пробуждаю Систему" : ""); })
-      .then(function (u) { game = u; try { sessionStorage.removeItem("levelup-moved"); } catch (e) {} if (String(config.dataUrl).indexOf("blob:") === 0) { try { URL.revokeObjectURL(config.dataUrl); } catch (e) {} config.dataUrl = null; }   // 16.12: 300 МБ данных — отпускаем, на айфоне память в обрез
+      .then(function (u) { game = u; try { sessionStorage.removeItem("levelup-moved"); } catch (e) {} 
         var b = document.getElementById("boot");
         function enter() { b.classList.add("out"); b.style.transition = "opacity .5s"; b.style.opacity = 0; b.style.pointerEvents = "none"; setTimeout(function () { b.remove(); }, 600); }
         // 23.12: пока игрок ничего не нажал, браузер держит звук — просим одно нажатие, и меню открывается сразу с музыкой
@@ -368,7 +392,7 @@
         var done = false;
         function tap() { if (done) return; done = true; b.removeEventListener("click", tap); document.removeEventListener("keyup", tap); enter(); }
         b.addEventListener("click", tap); document.addEventListener("keyup", tap); })
-      .catch(function (e) { return moved().then(function (went) { if (!went) boot.fail("Не запустилось: " + e); }); });
+      .catch(function (e) { return moved().then(function (went) { if (!went) boot.fail(window.__dataError || /subarray|memory|allocat|Invalid array/i.test(String(e)) ? "Не хватило памяти: закрой другие вкладки и приложения и открой игру снова" : "Не запустилось: " + e); }); });
   }
   // 29.12: поле ввода движка (на телефоне: контейнер с input или textarea и кнопкой «OK») одеваем в класс sysin, стили выше.
   // Сам движок и вставка из буфера не тронуты: он по-прежнему читает value этого поля и закрывает его по «OK», Enter или потере фокуса.
